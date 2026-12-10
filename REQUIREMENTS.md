@@ -1623,7 +1623,12 @@ harder (ARCHITECTURE.md DR-10).
   of `[browser] lanes` in `forge.local.toml` (`"slot:Character"`: a vault
   slot with its own test account, whose only character is that one). Only
   plans that can move (no `member`, no literal character name, FR-16.20)
-  go to other lanes; the rest stay in lane 1. Plans are spread so the
+  go to other lanes; the rest stay in lane 1. Since 2026-12-11 (issue #170)
+  an entry MAY also name the lane's second player,
+  `"slot:Character+slot:Member"` (the member slot is `lane<k>m`): a
+  two-player plan then moves to such a lane too, as that lane's character
+  and member, with that lane's member credentials, unless its steps or
+  checks write its member's name literally instead of `{member}`. Plans are spread so the
   lanes' summed time limits stay even; each lane runs as one batch
   (FR-16.19). Each result names its lane; the results keep the order of
   the plans given. `--lanes` greater than the configured lanes plus one is
@@ -1672,7 +1677,16 @@ harder (ARCHITECTURE.md DR-10).
   password kept only in the vault, never an existing account changed), and
   MUST print the `[browser] lanes` line for `forge.local.toml`. How many
   lanes run at once is still `--lanes` (FR-16.21); a lane runs its plans
-  one after another.
+  one after another. With `--members` (since 2026-12-11, issue #170) each
+  lane also gets a second player for two-player plans: account
+  `FORGELANE<k>M` in vault slot `lane<k>m`, character `Lanem` and the same
+  two letters (lane 2 `Lanemaa`), created the same way, and the printed
+  line names it (`"lane2:Laneaa+lane2m:Lanemaa"`).
+  *Members (offline, 2026-12-11): `local_account.create_lanes(members=True)`,
+  `lane_member_character`, `config._lanes`, `browser_session.run_browser_lanes`;
+  `test_lanes.py::test_two_player_plans_move_to_lanes_with_a_member_and_literal_ones_stay`,
+  `::test_lane_entries_may_name_a_member`, `::test_create_lanes_with_members_adds_a_second_player_per_lane`.
+  Not run live yet*
   *IMPLEMENTED (live: lane 2, FORGELANE2 with Laneaa, created 2026-12-02
   and used in the two-lane runs of FR-16.21): `local_account.create_lanes`, `lane_character`,
   vault `LANE_SLOTS`; `test_lanes.py::test_there_are_slots_for_39_extra_lanes_with_names_that_follow_from_the_lane`,
