@@ -1570,7 +1570,8 @@ harder (ARCHITECTURE.md DR-10).
   them"): nothing said which plans a change touches*
 - **FR-16.19** `forge agent session PLAN [PLAN ...]` MUST run several plans
   in one login: plans with the same character, the same `member`, and the
-  same addons and companions share one browser client, also when their
+  same set of addons and companions (in any order) share one browser
+  client, also when their
   `member_addons` differ (since 2026-12-11, issue #169). The first plan
   runs right after login; before each further plan
   the session stages its addons, sets the SavedVariables of the plan's
@@ -1599,7 +1600,8 @@ harder (ARCHITECTURE.md DR-10).
   *Different `member_addons` in one batch: IMPLEMENTED (offline,
   2026-12-11): `browser_session._live`, `BrowserClient.select_addons`,
   `loaded_addons`; `test_browser_batch.py::test_two_player_plans_with_different_member_addons_share_one_login`,
-  `::test_a_member_that_loads_the_wrong_addons_ends_the_batch`. Not run live yet*
+  `::test_a_member_that_loads_the_wrong_addons_ends_the_batch`,
+  `::test_plans_with_the_same_addons_in_another_order_share_one_login`. Not run live yet*
   *IMPLEMENTED (live 2026-12-02: 13 plans in three batches, all passed,
   9 min 5 s; each reload took 2.1-3.0 s instead of a 5-6 s login, runs
   `46ae8bbd6ba6` to `d52e22726c92` and `0dafd7ae9431` to `604b197627a3`):

@@ -290,3 +290,15 @@ def test_a_member_that_loads_the_wrong_addons_ends_the_batch(tmp_path):
     results = _run(cfg, [second, first], ignore_selection=True)
     assert results[0]["status"] == "passed"
     assert results[1]["status"] == "infrastructure_error" and "Helper" in results[1]["error"]
+
+
+def test_plans_with_the_same_addons_in_another_order_share_one_login(tmp_path):
+    """#169 AC-01: RaidLedger with RaidWishlist and RaidWishlist with RaidLedger stage the same add-ons."""
+    cfg, first = _plan(tmp_path, companions=["Helper"], member="Raidmember", member_addons=["Helper"])
+    _helper(tmp_path)
+    second = _second(tmp_path, "Helper-acceptance.json", addon="Helper", companions=["ForgeExample"],
+                     member="Raidmember", member_addons=["Helper", "ForgeExample"])
+    results = _run(cfg, [first, second])
+    assert [r["status"] for r in results] == ["passed", "passed"], results
+    assert len(FakeClient.instances) == 1
+    assert results[1]["member_loaded"] == ["Helper", "ForgeExample"]

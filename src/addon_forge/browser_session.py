@@ -324,8 +324,9 @@ def _groups(ready: list[tuple[int, dict]]) -> list[list[tuple[int, dict]]]:
     groups: dict[tuple, list] = {}
     for index, prepared in ready:
         plan = prepared["plan"]
-        # Not member_addons: a reload switches the member's add-on selection (#169).
-        key = (plan["character"], plan.get("member"), tuple(str(a) for a in prepared["addons"]))
+        # Not member_addons: a reload switches the member's add-on selection (#169). The staged set, not
+        # which of them is the plan's addon (RaidLedger with RaidWishlist, or RaidWishlist with RaidLedger).
+        key = (plan["character"], plan.get("member"), tuple(sorted(str(a) for a in prepared["addons"])))
         groups.setdefault(key, []).append((index, prepared))
     return list(groups.values())
 
