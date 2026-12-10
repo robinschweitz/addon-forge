@@ -339,7 +339,14 @@ handling, sandbox limits, loopback-only binding, input validation) are in
   (dotted path, at most 10 per client), `chat_contains`, `event_fired`,
   `no_lua_errors`, `player_in_world`, `target_player` (needs a peer) and
   `party_count_at_least` (0-4).
-  *IMPLEMENTED: `test_agent_workflow.py::test_new_checks_are_strict_about_keys_and_values`*
+  `frame_text_contains` passes only when the frame is visible (the bridge's
+  `visible`, `IsVisible`) and its text contains the value; a hidden frame
+  fails with `hidden` as what was seen, because a hidden row keeps its last
+  text (added 2026-12-11, issue #175: in robinschweitz/wow-addons#23 a
+  hidden row kept its old text and a plan passed on the old code).
+  *IMPLEMENTED: `test_agent_workflow.py::test_new_checks_are_strict_about_keys_and_values`;
+  hidden frames (offline): `test_scenario_plan.py::test_frame_text_contains_fails_on_a_hidden_frame`.
+  Not yet run live with the wow-addons plans that use it*
 - **FR-5.3** The system MUST support at most 30 steps with at most 180 s of
   waiting in total: `slash`, `roll` and `peer_roll` (1 <= low <= high <= 10000),
   `wait` (0-60 s), `wait_until` (FR-16.17), `click`, `hardware_click`, `paste` (registered edit box,
