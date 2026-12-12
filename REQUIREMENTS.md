@@ -351,7 +351,11 @@ handling, sandbox limits, loopback-only binding, input validation) are in
   `boss_kill`, `boss_target` and `chest_open`, each naming one of FR-10.19's
   fixed bosses or chests (added 2026-12-01), and with the `boss_fight` fixture
   `forge_boss` (`phase_2`, `phase_3`, `kill`; forward only, each at most once;
-  FR-10.8, added 2026-12-02: `test_agent_workflow.py::test_forge_boss_steps_are_validated`).
+  FR-10.8, added 2026-12-02: `test_agent_workflow.py::test_forge_boss_steps_are_validated`), and
+  with the `icc25_instance` fixture `instance_boss_kill` (`lord_marrowgar`;
+  FR-10.23, added 2026-12-08: `test_icc25_instance.py`), `quest_add` and
+  `instance_shard_kill` (`festergut`, `rotface`; FR-10.25, added 2026-12-12), and with `raid_lead`
+  `master_looter` (`self`, `peer`, `member`; FR-10.24, added 2026-12-12).
   *IMPLEMENTED (`peer_say` live: session `d26c83592992`, bridge run `4b80e79fb9ad`, 2026-10-26):
   `test_scenario_plan.py::test_a_plan_may_have_up_to_30_steps_and_no_more`
   (raised from 20 by the owner on 2026-12-02: setting the 3 s roll timer
@@ -362,11 +366,15 @@ handling, sandbox limits, loopback-only binding, input validation) are in
   `::test_companions_and_paste_steps_are_validated`,
   `::test_hardware_click_steps_are_validated`*
 - **FR-5.4** The system MUST support the fixtures `master_loot`, `raid_lead`,
-  `boe_loot`, `boss_loot` and `boss_fight`. `raid_lead`, `boe_loot`,
+  `boe_loot`, `boss_loot`, `boss_fight` and `icc25_instance`. `raid_lead`, `boe_loot`,
   `boss_loot` and `boss_fight` MUST require `master_loot`; `boss_loot` MUST NOT
   be combined with `boe_loot`, `boss_fight` with neither of them, and
   `boss_kill`, `boss_target` and `chest_open` MUST require `boss_loot`, and
-  `forge_boss` MUST require `boss_fight`.
+  `forge_boss` MUST require `boss_fight`. `icc25_instance` MUST require
+  `master_loot` alone (no other loot fixture, no `member`), and
+  `instance_boss_kill` MUST require it (FR-10.23, added 2026-12-08). `raid_group`
+  MUST require `master_loot` and MUST NOT be combined with `icc25_instance`
+  (FR-10.24, added 2026-12-12).
   Fixtures and steps MUST require the bridge observer, and fixtures MUST
   require `peers` = 0, except the `party` fixture (FR-10.11), which MUST have
   `peers` 1-4, MUST stand alone (no other fixture, no `member`). `peer_roll`, `peer_trade`, `peer_trade_accept` and `peer_say` MUST require
@@ -633,7 +641,10 @@ handling, sandbox limits, loopback-only binding, input validation) are in
   window on the client, and hold it open for the plan. Afterwards it MUST
   remove the creature and the party. The handshake files between Forge and
   the fixture MUST survive Windows briefly refusing a rename (another process
-  holding the file): both sides retry for up to 5 s. The client MUST keep
+  holding the file): both sides retry for up to 5 s.
+  A read Windows refuses for the same reason MUST be tried again until the
+  step's own timeout (2026-12-12, it had ended a whole batch:
+  `test_loot_scenario.py::test_a_briefly_held_answer_is_read_again`). The client MUST keep
   trying to target the corpse for up to 10 s, because a slow client learns of
   it later than the bot kills it.
   *IMPLEMENTED (live): `loot_scenario.py`, `agent_scenarios/loot_roll_test.go`;
@@ -1053,6 +1064,104 @@ handling, sandbox limits, loopback-only binding, input validation) are in
   on the plan, not the fixture). `party`, `create-player` and `create-lanes`
   in the container are not run live yet*
 
+- **FR-10.23** A plan MUST be able to put its character into a real
+  Icecrown Citadel 25-player instance and have it saved there, so an addon
+  can read the instance's ID and lock (`GetInstanceInfo`, `RequestRaidInfo`,
+  `GetSavedInstanceInfo`, `UPDATE_INSTANCE_INFO`, the system line
+  `INSTANCE_SAVED`; RaidLedger FR-RL-075). The fixture `icc25_instance`
+  (with `master_loot`; not with `boe_loot`, `boss_loot` or `boss_fight`)
+  turns the bot's party into a raid, sets the 25-player normal raid
+  difficulty as its leader, and brings the bot and the character into the
+  instance (map 631) at a fixed spot: the bot with `.go xyz`, the character
+  with `.tele name <character> ICCInstance` (game_tele 1952), because
+  `.summon` into an instance needs a permission the bot lacks (live run
+  `d8f0d63dc6db`). The character is raised to level 80 (ICC's
+  `dungeon_access_template`) and stays at 80 (owner decision 2026-12-08: more
+  realistic: 80 is the test characters' level now, and `raid_lead` sets 80
+  instead of 10). A step `instance_boss_kill`
+  (`lord_marrowgar`, Lord Marrowgar 36612, the instance's first boss) makes
+  the bot kill the boss with `.damage`: a kill by a player of a creature
+  with `CREATURE_FLAG_EXTRA_INSTANCE_BIND` binds every player in the instance
+  (AzerothCore `Unit::Kill`, `InstanceMap::PermBindAllPlayers`), and the
+  server tells the client with `SMSG_INSTANCE_SAVE_CREATED`. When the
+  fixture ends, also on failure, it MUST bring the character and the bot back
+  to the open world and then remove their Icecrown Citadel locks with
+  `.instance unbind 631` (which keeps the lock of the map a character is on,
+  so the teleport comes first), so no later plan starts in the instance or
+  with its lock (FR-10.17). Every command, map, spot and creature is fixed in
+  the fixture; a plan names only the fixture and the step's value (SC-014).
+  Festergut and Rotface can be looted there too (FR-10.25). Heroic difficulty
+  and other bosses are `TO BE DECIDED`. Issue #183, from robinschweitz/wow-addons#33; decided by the owner on
+  2026-12-08 ("Ja, Fixture bauen"). (FR-10.22 is taken by #165.)
+  *IMPLEMENTED (live 2026-12-08, wotlk-client `3c9ab6b`:
+  `examples/forge-icc25-instance-scenario.json` with the observer addon
+  `examples/ForgeInstanceWatch` passed 10/10 twice in a row (one check, the deDE
+  text of `INSTANCE_SAVED`, was a diagnostic and removed afterwards), runs
+  `ee9016d1db3f` and `965068efd64d`: the client was in "Eiskronenzitadelle
+  (25 Spieler)", `GetInstanceInfo` gave raid, difficulty 2 and 25 players, the
+  bot's kill showed `INSTANCE_SAVED` and `GetSavedInstanceInfo` listed the
+  lock at difficulty 2; the second run got a new `INSTANCE_SAVED`, so the
+  first run's unbind had worked, and the log shows the level put back (since changed: the character stays at 80). The
+  instance's difficulty reaches addons only after `PLAYER_ENTERING_WORLD`
+  (run `bd9f8e684264` read 1 and 10 players there): read it again on
+  `UPDATE_INSTANCE_INFO` or `PLAYER_DIFFICULTY_CHANGED`, as the minimap does.
+  wotlk-client raises `SMSG_CALENDAR_RAID_LOCKOUT_ADDED is not handled` at the
+  bind (a client error, not the addon's). Offline:
+  `agent_scenarios/icc25_instance_test.go`,
+  `icc25_check_test.go::TestIcc25InstanceSendsOnlyFixedCommands`,
+  `tests/test_icc25_instance.py` (6 tests), and the emulator's open-world
+  `GetInstanceInfo` (`tests/emulation/ClientFidelity/tests/world.spec.lua`)*
+
+- **FR-10.24** A plan MUST be able to run its loot fixture in a raid group, and
+  to choose who the master looter is, so that rules that hold only in a raid
+  (RaidLedger FR-RL-055: the raid leader is always an editor) can be tested.
+  The fixture `raid_group` (with `master_loot`) raises the plan's characters to
+  level 80 and turns the bot's party into a raid before anything is killed; the
+  fixture fails as `infrastructure_error` unless the client then sees a raid.
+  The bot stays raid leader, or hands the raid to the plan's character with
+  `raid_lead`. It MAY be combined with every fixture that extends
+  `master_loot`, except `icc25_instance`, which makes its own raid. The step
+  `master_looter` (`self`, `peer` or `member`) makes the main client, which
+  must lead the group (`raid_lead`), give the master looter role to itself, the
+  fixture bot or the plan's `member`, through the client's own `SetLootMethod`
+  with a fixed template; names come from the fixture and the plan, never from
+  the step.
+  *PARTIAL (offline): `scenario_plan`, `plan_steps._master_looter_code`,
+  `loot_scenario.master_loot_fixture`, `agent_scenarios/loot_roll_test.go`;
+  `tests/test_raid_group.py`. Decided 2026-12-12 while testing
+  wow-addons#44 live: since then nobody in a plain party may edit a ledger
+  unless listed, so the loot plans need a raid*
+
+- **FR-10.25** A plan MUST be able to loot the Shadowmourne quest items in the
+  real Icecrown Citadel as master looter. AzerothCore hands a raid quest's item
+  to a raid group only inside a raid of that size (`Player::HasQuestForItem`),
+  so `boss_loot`'s open-world 25-player bosses (FR-10.19) cannot give them to a
+  raid, and since wow-addons#44 a ledger needs a raid. With `icc25_instance`
+  (25-player normal) a plan may use `quest_add` (FR-10.19's two quests) and the
+  step `instance_shard_kill` (`festergut`, `rotface`): the bot brings the
+  character to the boss in the instance (`.tele name <character> BossFestergut`
+  or `BossRotface`), kills the instance's own boss with `.damage` and revives the
+  character, which walks to the corpse in the client (the server summons no
+  player inside an instance) and opens it as master looter. While the client
+  saw no Shadowfrost Shard in the loot window, the bot respawns that boss
+  (`.respawn`) and kills it again, at most 10 times (38 % per kill: all ten miss
+  in under 1 % of runs), else the step fails as `no_shard`. The boss's Acidic
+  Blood always drops. Heroic stays out: it asks the character for the
+  achievement 4597.
+  The instance's crowded Plagueworks make the bot library lose the bosses, so the
+  fixture reads their GUIDs and deaths from the raw packets; a respawned boss is a
+  new creature with a new GUID.
+  *IMPLEMENTED (live 2026-12-12, wotlk-client `8f93c71`, with wow-addons' plans:
+  `RaidLedger-shard-blood` 11/11 (runs `5afdc1db7b29`, `40dcd7b263e2` after three
+  respawns, `d6ccba01b76a`, `d73088b68d5d`), `RaidLedger-tokens-materials` 7/7
+  (runs `085faa804077`, `22ef2809ac67`, `3cc1ef6f6c30`), Rotface 11/11 (a copy of
+  the shard-blood plan, run `333e94be2b04`); Lord Marrowgar still 9/9 (run
+  `eed756b76ea3`)): `agent_scenarios/icc25_instance_test.go`,
+  `loot_scenario.FixturePeer.instance_shard_kill`, `BrowserClient.walk_to_unit`;
+  `test_icc25_instance.py`, `icc25_check_test.go`,
+  `test_browser_backend.py::test_walk_to_unit_sends_only_a_unit_entry`. A boss
+  without a shard in ten kills is checked offline only. Decided 2026-12-12*
+
 ### 11. Local realm and test client setup
 
 - **FR-11.1** `local-realm setup` MUST preview its changes unless
@@ -1382,7 +1491,7 @@ harder (ARCHITECTURE.md DR-10).
   `wotlk-client` at the commit Forge pins, and MUST refuse a checkout at
   another commit or with local changes, naming both commits. Forge copies no
   code of it.
-  *PARTIAL (pinned: wotlk-client `3c9ab6b` since 2026-12-07, for player trading; live: session `1870879b8c96`, 2026-12-01, wotlk-client `4e603e9`, `examples/RaidLedger-window-acceptance.json` passed headless): `browser_client.check_checkout`; `tests/test_browser_backend.py::test_an_unpinned_or_changed_checkout_is_refused`. A refused checkout not seen live (decided 2026-12-01)*
+  *PARTIAL (pinned: wotlk-client `8f93c71` since 2026-12-08, for calendar raid lockouts: run `46aea64cb323` of `examples/forge-icc25-instance-scenario.json` passed 9/9 without the client's `SMSG_CALENDAR_RAID_LOCKOUT_ADDED is not handled` error; before, `3c9ab6b` since 2026-12-07, for player trading; live: session `1870879b8c96`, 2026-12-01, wotlk-client `4e603e9`, `examples/RaidLedger-window-acceptance.json` passed headless): `browser_client.check_checkout`; `tests/test_browser_backend.py::test_an_unpinned_or_changed_checkout_is_refused`. A refused checkout not seen live (decided 2026-12-01)*
 - **FR-16.2** The browser client MUST load third-party add-ons from a folder
   that Forge names, as the 12340 client does: the TOC fields of 3.3.5a
   (`Interface`, `Title`, `Notes`, `Author`, `Version`, `Dependencies` and

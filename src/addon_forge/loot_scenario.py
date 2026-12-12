@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from .agent_realm import _go_environment, _preflight
-from .scenario_plan import BOSS_STEPS, FIGHT_STEPS, SAY_TEXT
+from .scenario_plan import BOSS_STEPS, FIGHT_STEPS, INSTANCE_STEPS, SAY_TEXT
 
 CHARACTER = re.compile(r"[A-Za-z]{2,12}\Z")
 
@@ -45,6 +45,7 @@ CLOSE_LOOT_CODE = "if LootFrame and LootFrame:IsShown() then CloseLoot() end ret
 # shard_kill (FR-10.19, 2026-12-07): the client notes whether a loot window held a Shadowfrost Shard
 # when it opened, before an addon's master-loot hand-out could take it out of the window.
 SHARD_KILLS = 5
+INSTANCE_SHARD_KILLS = 10   # FR-10.25: 38 % per kill on 25-player normal
 SHARD_WATCH_CODE = ("if not ForgeShardWatch then ForgeShardWatch = CreateFrame('Frame') "
                     "ForgeShardWatch:SetScript('OnEvent', function() for i = 1, GetNumLootItems() do "
                     "local link = GetLootSlotLink(i) if link and string.find(link, 'item:50274:', 1, true) then "
@@ -148,7 +149,7 @@ def _read_state(path: Path) -> dict | None:
         if path.is_symlink() or path.stat().st_size > 4096:
             raise RuntimeError("Untrusted or oversized loot fixture state")
         state = json.loads(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError, UnicodeError):
+    except (FileNotFoundError, PermissionError, ValueError, UnicodeError):   # Windows refuses a file another process holds; callers ask again
         return None
     return state if isinstance(state, dict) else None
 
@@ -204,7 +205,7 @@ class FixturePeer:
     """
 
     ACTIONS = {"roll", "open_trade", "accept_trade", "start_trade", "say", "boss_kill", "boss_spawn", "boss_remove", "chest_spawn",
-               "quest_add", "forge_boss"}
+               "quest_add", "forge_boss", "instance_boss_kill"}
 
     def __init__(self, folder: Path, proc, name: str, *, clock=time.monotonic, sleep=time.sleep, client=None):
         if not CHARACTER.fullmatch(name or ""):
@@ -297,10 +298,20 @@ class FixturePeer:
             raise ValueError("Unknown forge_boss value")
         return self.wait(self.send("forge_boss", value=value), timeout=60)
 
+    def instance_boss_kill(self, name: str) -> str:
+        """The icc25_instance step (FR-10.23): the bot kills the boss in the instance; "ok" once the
+        server saved the bot to it, else the bot's reason."""
+        if name not in INSTANCE_STEPS["instance_boss_kill"]:
+            raise ValueError("Unknown instance boss")
+        return self.wait(self.send("instance_boss_kill", name=name), timeout=90)
+
     def boss_kill(self, name: str) -> str:
         if name not in BOSS_STEPS["boss_kill"]:
             raise ValueError("Unknown boss")
-        answer = self.answer(self.send("boss_kill", name=name), timeout=120)
+        return self._open_killed(self.answer(self.send("boss_kill", name=name), timeout=120), name)
+
+    def _open_killed(self, answer: dict, name: str) -> str:
+        """The client opens the corpse of the boss the bot just killed."""
         if answer["result"] != "ok":
             return answer["result"]
         if not self._close_loot():
@@ -323,10 +334,31 @@ class FixturePeer:
         in the loot window, at most SHARD_KILLS times (proposed by WEM1, accepted by the owner, 2026-12-07)."""
         if name not in BOSS_STEPS["shard_kill"]:
             raise ValueError("Unknown boss")
-        for _ in range(SHARD_KILLS):
+        return self._kill_until_shard(lambda: self.boss_kill(name), SHARD_KILLS)
+
+    def instance_shard_kill(self, name: str) -> str:
+        """The icc25_instance step (FR-10.25): the instance's own boss, killed and looted until the
+        client saw a Shadowfrost Shard, at most INSTANCE_SHARD_KILLS times."""
+        if name not in INSTANCE_STEPS["instance_shard_kill"]:
+            raise ValueError("Unknown instance boss")
+        return self._kill_until_shard(lambda: self._instance_kill(name), INSTANCE_SHARD_KILLS)
+
+    def _instance_kill(self, name: str) -> str:
+        answer = self.answer(self.send("instance_boss_kill", name=name), timeout=90)
+        if answer["result"] == "ok":
+            # The server summons no player inside an instance, so the character walks from its
+            # arrival spot to the corpse.
+            try:
+                self.client.walk_to_unit(answer["entry"])
+            except Exception as exc:   # BrowserError: no path, or the corpse is not in sight
+                return f"corpse_not_reached: {exc}"[:200]
+        return self._open_killed(answer, name)
+
+    def _kill_until_shard(self, kill, times: int) -> str:
+        for _ in range(times):
             if self._lua(SHARD_WATCH_CODE) != "ok":
                 return "shard_watch_failed"
-            result = self.boss_kill(name)
+            result = kill()
             if result != "ok":
                 return result
             if self._lua(SHARD_SEEN_CODE) is True:
@@ -435,6 +467,23 @@ BOE_PLAN_CHANGES = [
 BOE_LIMITATIONS: list[str] = []
 
 
+RAID_PLAN_CHANGE = ("Raises the plan's characters to level 80 (they stay there) and turns the bot's party into "
+                    "a raid (raid_group)")
+
+INSTANCE_PLAN_CHANGES = [
+    "Kills no creature at the start (icc25_instance): turns the bot's party into a raid at the 25-player "
+    "normal difficulty and brings the bot and the character into Icecrown Citadel (map 631)",
+    "Raises the character to level 80 (Icecrown Citadel's entry level); it stays at 80",
+    "The plan's instance_boss_kill step: the bot kills Lord Marrowgar (36612) in the instance, which saves "
+    "the bot and the character to it",
+    "The plan's quest_add and instance_shard_kill steps: the character gets the Shadowmourne quest (taken back "
+    "at the end) and is brought to Festergut or Rotface; the bot kills the boss, at most 10 times, until a "
+    "Shadowfrost Shard drops, and the client opens the corpse as master looter",
+    "At the end, also on failure: brings both back to the open world, then removes their Icecrown Citadel "
+    "25-player locks (.instance unbind 631 1)"]
+INSTANCE_LIMITATIONS = ["Only Lord Marrowgar, Festergut and Rotface, and only the 25-player normal difficulty",
+                        "No real boss fight: the bot kills the boss with .damage"]
+
 BOSS_PLAN_CHANGES = [
     "Kills no creature at the start (boss_loot): the plan's boss_kill steps spawn and kill Icecrown "
     "Citadel bosses next to the character, boss_target steps spawn a living boss for the client to "
@@ -464,8 +513,17 @@ FIGHT_LIMITATIONS = ["Phases change by plan steps, not by real damage",
                      "One yell language per fight: the graphical character's"]
 
 
-def fixture_plan(*, boe: bool = False, boss: bool = False, fight: bool = False) -> dict:
+def fixture_plan(*, boe: bool = False, boss: bool = False, fight: bool = False, instance: bool = False,
+                 raid: bool = False) -> dict:
     """What the fixture changes, for the plan preview and the result."""
+    if raid:
+        plan = fixture_plan(boe=boe, boss=boss, fight=fight, instance=instance)
+        return {**plan, "changes": plan["changes"][:1] + [RAID_PLAN_CHANGE] + plan["changes"][1:]}
+    if instance:
+        changes = [c for c in PLAN["changes"] if "Crimson Templar" not in c and "Abyssal Crest" not in c
+                   and "(at most 8 kills)" not in c]
+        return {**PLAN, "fixture": "icc25_instance", "changes": changes[:1] + INSTANCE_PLAN_CHANGES + changes[1:],
+                "limitations": PLAN["limitations"] + INSTANCE_LIMITATIONS}
     if fight:
         changes = [c for c in PLAN["changes"] if "Forge Loot Boss" not in c and "Abyssal Crest" not in c
                    and "(at most 8 kills)" not in c]
@@ -496,11 +554,13 @@ class FixtureClient:
     interact: object = None
     use_object: object = None               # (entry) -> None: a real right click on a game object
     select_unit: object = None              # (entry) -> None: a real left click on a unit, to target it
+    walk_to_unit: object = None             # (entry) -> None: the character walks to a unit
 
 
 @contextmanager
 def master_loot_fixture(cfg, *, character: str, output: Path, member: str | None = None, lead: bool = False,
-                        boe: bool = False, boss: bool = False, fight: bool = False, client: FixtureClient,
+                        boe: bool = False, boss: bool = False, fight: bool = False, instance: bool = False,
+                        raid: bool = False, client: FixtureClient,
                         lane: int = 1):
     """Hold a real master-loot window open on the graphical client for the duration.
 
@@ -544,16 +604,18 @@ def master_loot_fixture(cfg, *, character: str, output: Path, member: str | None
                     "FORGE_LOOT_COMMANDS": str(folder),
                     "FORGE_MEMBER_CHARACTER": member or "",
                     "FORGE_LEAD_TO_TARGET": "1" if lead else "",
+                    "FORGE_RAID_GROUP": "1" if raid else "",
                     "FORGE_LOOT_BOE": "1" if boe else "",
                     "FORGE_LOOT_BOSS": "1" if boss else "",
                     "FORGE_BOSS_FIGHT": "1" if fight else "",
+                    "FORGE_ICC25": "1" if instance else "",
                     "FORGE_LANE": str(int(lane)),   # FR-16.21: the lane's own fixture spot
                     "FORGE_CLIENT_LOCALE": locale if isinstance(locale, str) and locale.isalpha() else "enUS"})
         with (output / "loot-fixture.log").open("wb+") as log:
             from .go_runner import command, remove
             argv, child, container, cwd = command(
                 ["test", "-tags=e2e", "-run", "^TestLootRollFixture$", "-count=1", "-v",
-                 "-timeout", "600s" if boss or fight else "420s", "-p", "1", "-parallel", "1"], env,
+                 "-timeout", "600s" if boss or fight or instance else "420s", "-p", "1", "-parallel", "1"], env,
                 module=Path(__file__).resolve().parents[2] / "agent_scenarios", folder=folder,
                 runner=getattr(cfg, "fixtures", "docker"))
             proc = subprocess.Popen(argv, cwd=cwd, env=child, stdout=log, stderr=subprocess.STDOUT)
@@ -567,10 +629,16 @@ def master_loot_fixture(cfg, *, character: str, output: Path, member: str | None
                         _wait_for_status(ready, "member_invite_sent", proc, timeout=55)
                         _accept_invite(member_pid, rpc=rpc, screenshot=lambda: client.screenshot(
                             output / "loot-invite-member.png", "member"))
-                    state = _wait_for_status(ready, "master_loot_ready", proc, timeout=80)
+                    # icc25_instance: the bot and the character go into the instance first (FR-10.23).
+                    state = _wait_for_status(ready, "master_loot_ready", proc, timeout=150 if instance else 80)
+                    if raid:   # FR-10.24: the client must see the raid, or the plan tests a party
+                        size = _poll_lua("return GetNumRaidMembers()", pid,
+                                         lambda n: isinstance(n, (int, float)) and n > 1, timeout=10, rpc=rpc)
+                        if not isinstance(size, (int, float)) or size < 2:
+                            raise RuntimeError("The party did not become a raid")
                     corpse, items = None, 0
                     try:
-                        if not (boss or fight):   # boss_loot / boss_fight: no corpse at the start
+                        if not (boss or fight or instance):   # boss_loot / boss_fight / icc25: no corpse
                             corpse, items = _open_corpse(
                                 _corpse_names(state, "Forge BoE Boss" if boe else "Forge Loot Boss"), pid, rpc=rpc,
                                 interact=client.interact)
@@ -581,7 +649,7 @@ def master_loot_fixture(cfg, *, character: str, output: Path, member: str | None
                     log.seek(0)
                     tail = log.read()[-4000:].decode("utf-8", "replace")
                     raise RuntimeError(str(exc) + "\nFixture log:\n" + tail) from exc
-                yield {**fixture_plan(boe=boe, boss=boss, fight=fight),
+                yield {**fixture_plan(boe=boe, boss=boss, fight=fight, instance=instance, raid=raid),
                        **({"server_scripts_written": scripts} if boss or fight else {}),
                        "item": state.get("item"), "corpse_name": corpse,
                        "loot_items": items, "screenshot": str(image), "invite_screenshot": str(invite_image),
