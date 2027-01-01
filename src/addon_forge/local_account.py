@@ -78,7 +78,7 @@ def create_member_account(cfg, account: str, character: str, *, run=None, save=N
     """
     from .vault import SLOTS
     if slot not in SLOTS:
-        raise ValueError("slot must be main or member")
+        raise ValueError("slot must be main, member, member2 or a lane's slot")
     import json
     import secrets
     import string

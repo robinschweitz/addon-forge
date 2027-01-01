@@ -47,11 +47,13 @@ CHECK_KEYS = {
 ALLOWED_TYPE = set(CHECK_KEYS)
 SDK_TYPES = {"player_in_world"}
 TOP_KEYS = {"version", "addon", "character", "peers", "checks", "observer", "fixtures", "steps", "companions",
-            "member", "member_addons"}
+            "member", "member_addons", "member2", "member2_addons"}
 # A two-player plan names a second test character ("member", logged in on a
 # second client with the member credentials). Steps and checks then take an
-# optional "client": "member" to act on / observe that client.
-CLIENTS = ("main", "member")
+# optional "client": "member" to act on / observe that client. "member2" is a
+# third player on a third client (FR-16.24).
+CLIENTS = ("main", "member", "member2")
+MEMBERS = CLIENTS[1:]
 # Companions are sibling addons a scenario needs too (e.g. a raid lead's ledger
 # for a members' wishlist addon): checked, deployed, and their slash commands
 # usable in steps. At most this many.
@@ -236,7 +238,7 @@ def validate_plan(data: dict, *, lane: int = 1) -> dict:
     if isinstance(data, dict) and isinstance(data.get("character"), str):
         fixtures = data.get("fixtures") if isinstance(data.get("fixtures"), list) else []
         names = {"{character}": data["character"],
-                 "{member}": data.get("member") if isinstance(data.get("member"), str) else None,
+                 **{"{" + m + "}": data.get(m) if isinstance(data.get(m), str) else None for m in MEMBERS},
                  "{bot}": bot_name_start(lane) if "master_loot" in fixtures else None}
         data = {**data, **{key: _fill(data[key], names) for key in ("steps", "checks") if key in data}}
     if not isinstance(data, dict) or not {"version", "addon", "character", "peers", "checks"}.issubset(data) or set(data) - TOP_KEYS:
@@ -270,27 +272,36 @@ def validate_plan(data: dict, *, lane: int = 1) -> dict:
     if member is not None and (not isinstance(member, str) or not CHARACTER.fullmatch(member)
                                or member == data["character"]):
         raise ValueError("member must be a second test character name, different from character")
+    member2 = data.get("member2")
+    if member2 is not None and not member:
+        raise ValueError("member2 is a third player: the plan needs a member too")
+    if member2 is not None and (not isinstance(member2, str) or not CHARACTER.fullmatch(member2)
+                                or member2 in (data["character"], member)):
+        raise ValueError("member2 must be a third test character name, different from character and member")
     if member and (observer != "bridge" or peers):
-        raise ValueError("Two-player plans run with the bridge observer and peers=0")
-    # Which of the plan's addons the member's character loads (a raid member
+        raise ValueError("Plans with a second or third player run with the bridge observer and peers=0")
+    # Which of the plan's addons each member's character loads (a raid member
     # runs the wishlist, not the raid lead's ledger). Absent: all of them.
-    member_addons = data.get("member_addons")
-    if member_addons is not None:
+    players = {"member": member, "member2": member2}
+    for slot in MEMBERS:
+        chosen = data.get(f"{slot}_addons")
+        if chosen is None:
+            continue
         allowed = {data["addon"], *data.get("companions", [])}
-        if (not member or not isinstance(member_addons, list) or not 1 <= len(member_addons) <= 4
-                or len(set(member_addons)) != len(member_addons)
-                or any(not isinstance(a, str) or a not in allowed for a in member_addons)):
-            raise ValueError("member_addons must list 1-4 of the plan's addon and companions, "
-                             "and needs a member")
+        if (not players[slot] or not isinstance(chosen, list) or not 1 <= len(chosen) <= 4
+                or len(set(chosen)) != len(chosen)
+                or any(not isinstance(a, str) or a not in allowed for a in chosen)):
+            raise ValueError(f"{slot}_addons must list 1-4 of the plan's addon and companions, "
+                             f"and needs a {slot}")
     parsed = []
     for raw in steps:
-        item, client = _split_client(raw, member, "Step")
+        item, client = _split_client(raw, players, "Step")
         step = _step(item)
-        if client == "member":
+        if client != "main":
             if (step["type"] in PEER_STEPS or step["type"] in BOSS_STEPS or step["type"] in FIGHT_STEPS
                     or step["type"] in INSTANCE_STEPS or step["type"] == "master_looter"):
                 raise ValueError(f"{step['type']} acts for the main client only")
-            step["client"] = "member"
+            step["client"] = client
         parsed.append(step)
     steps = parsed
     if (sum(s["value"] for s in steps if s["type"] == "wait")
@@ -343,10 +354,10 @@ def validate_plan(data: dict, *, lane: int = 1) -> dict:
         raise ValueError("Provide 1-20 independent checks")
     clean, seen = [], set()
     for raw in checks:
-        item, client = _split_client(raw, member, "Check")
+        item, client = _split_client(raw, players, "Check")
         chk = _check(item, peers)
-        if client == "member":
-            chk["client"] = "member"
+        if client != "main":
+            chk["client"] = client
         key = json.dumps(chk, sort_keys=True)
         if key in seen:
             raise ValueError("Duplicate check")
@@ -366,10 +377,11 @@ def validate_plan(data: dict, *, lane: int = 1) -> dict:
         result["steps"] = steps
     if companions:
         result["companions"] = list(companions)
-    if member:
-        result["member"] = member
-    if member_addons:
-        result["member_addons"] = list(member_addons)
+    for slot in MEMBERS:
+        if players[slot]:
+            result[slot] = players[slot]
+        if data.get(f"{slot}_addons"):
+            result[f"{slot}_addons"] = list(data[f"{slot}_addons"])
     return result
 
 
@@ -379,7 +391,7 @@ def watch_paths(plan: dict, client: str = "main") -> tuple[str, ...]:
                                and c.get("client", "main") == client))
 
 
-def _split_client(item, member, what):
+def _split_client(item, players, what):
     """Remove and validate an item's optional "client" key."""
     if not isinstance(item, dict):
         return item, "main"
@@ -387,8 +399,8 @@ def _split_client(item, member, what):
     client = item.pop("client", "main")
     if client not in CLIENTS:
         raise ValueError(f"{what} client must be one of {CLIENTS}")
-    if client == "member" and not member:
-        raise ValueError(f'{what} for the member client need a plan "member" character')
+    if client != "main" and not players[client]:
+        raise ValueError(f'{what} for the {client} client need a plan "{client}" character')
     return item, client
 
 
@@ -422,13 +434,13 @@ def literal_character(data: dict, key: str = "character") -> bool:
 
 
 def _fill(value, names: dict):
-    """{character}, {member} and {bot} in every string of a step or check (FR-16.20)."""
+    """{character}, {member}, {member2} and {bot} in every string of a step or check (FR-16.20)."""
     if isinstance(value, str):
         for token, name in names.items():
             if token in value:
                 if name is None:
                     raise ValueError(f"{token} needs the master_loot fixture" if token == "{bot}"
-                                     else f"{token} needs the plan's member")
+                                     else f"{token} needs the plan's {token.strip('{}')}")
                 value = value.replace(token, name)
         return value
     if isinstance(value, list):

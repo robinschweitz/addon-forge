@@ -16,7 +16,7 @@ import sys
 TEST_MARKER = ".addon-forge-test-copy.json"
 LANE_SLOTS = tuple(f"lane{k}" for k in range(2, 41))   # FR-16.21, FR-16.22: lanes 2-40
 MEMBER_LANE_SLOTS = tuple(f"lane{k}m" for k in range(2, 41))   # #170: each lane's second player
-SLOTS = ("main", "member", *LANE_SLOTS, *MEMBER_LANE_SLOTS)
+SLOTS = ("main", "member", "member2", *LANE_SLOTS, *MEMBER_LANE_SLOTS)
 
 
 def _client_binary(wow_dir: Path) -> Path:
