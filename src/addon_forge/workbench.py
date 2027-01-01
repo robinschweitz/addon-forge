@@ -50,7 +50,7 @@ def plans_of(addon: Path) -> list[dict]:
 def _plan_info(path: Path, data: dict) -> dict:
     return {"plan": path.name, "path": str(path), "checks": len(data.get("checks", [])),
             "steps": len(data.get("steps", [])), "fixtures": data.get("fixtures", []),
-            "two_players": bool(data.get("member"))}
+            "two_players": bool(data.get("member")), "three_players": bool(data.get("member2"))}
 
 
 def plans_using(addon: Path) -> list[dict]:
@@ -226,7 +226,7 @@ def print_result(result: dict) -> None:
         return
     print(f"  3. Live plans     {len(plans)}, not run (add --live --approve-fixtures; they change the test realm)")
     for plan in plans:
-        extra = ", ".join(filter(None, [", ".join(plan["fixtures"]), "two players" if plan["two_players"] else ""]))
+        extra = ", ".join(filter(None, [", ".join(plan["fixtures"]), "three players" if plan.get("three_players") else "two players" if plan["two_players"] else ""]))
         print(f"       {plan['plan']}: {plan['checks']} checks, {plan['steps']} steps{' (' + extra + ')' if extra else ''}")
 
 

@@ -21,7 +21,7 @@ from .browser_client import NOT_IMPLEMENTED, BrowserClient, BrowserError, check_
 from .config import Config
 from .loot_scenario import SHARD_KILLS
 from .run_report import progress, summary, write_page
-from .scenario_plan import evaluate, load_plan, slash_commands, watch_paths
+from .scenario_plan import MEMBERS, evaluate, load_plan, slash_commands, watch_paths
 from .validate import check_addon, is_valid
 
 # Steps and fixtures the browser backend performs; peers only as the party fixture's bots (FR-10.11),
@@ -29,7 +29,12 @@ from .validate import check_addon, is_valid
 STEPS = {"slash", "roll", "wait", "wait_until", "click", "hardware_click", "paste", "screenshot", "peer_roll", "peer_trade", "peer_trade_accept", "peer_say",
          "boss_kill", "boss_target", "chest_open", "quest_add", "shard_kill", "forge_boss", "instance_boss_kill", "instance_shard_kill", "master_looter"}
 FIXTURES = {"master_loot", "raid_lead", "raid_group", "boe_loot", "boss_loot", "boss_fight", "icc25_instance", "party"}
-PAGES = {"main": "1", "member": "2"}
+PAGES = {"main": "1", "member": "2", "member2": "3"}
+
+
+def _character(plan: dict, slot: str) -> str:
+    """The plan's character that plays on a client slot."""
+    return plan["character"] if slot == "main" else plan[slot]
 
 
 def unsupported(plan: dict) -> list[str]:
@@ -40,6 +45,8 @@ def unsupported(plan: dict) -> list[str]:
     found += [f"fixture {name}" for name in plan.get("fixtures", []) if name not in FIXTURES]
     if plan.get("peers") and "party" not in plan.get("fixtures", []):
         found.append(f"{plan['peers']} peer(s)")
+    if plan.get("member2") and "master_loot" in plan.get("fixtures", []):
+        found.append("member2 with the master_loot fixture")   # FR-10.27
     found += sorted({f"step {step['type']}" for step in plan.get("steps", []) if step["type"] not in STEPS})
     return found
 
@@ -283,7 +290,8 @@ def run_browser_lanes(cfg: Config, plan_paths: list[Path], *, lanes: int = 1, ap
     lane_members = [None, *members]
     for index in order:
         two_player = bool(raw[index].get("member"))
-        if literal_character(raw[index]) or two_player and literal_character(raw[index], "member"):
+        # A third player has no lane accounts (FR-16.24): such a plan stays in lane 1.
+        if raw[index].get("member2") or literal_character(raw[index]) or two_player and literal_character(raw[index], "member"):
             eligible = [0]
         else:
             eligible = [k for k in range(lanes) if k == 0 or not two_player or lane_members[k]]
@@ -320,6 +328,8 @@ def run_browser_lanes(cfg: Config, plan_paths: list[Path], *, lanes: int = 1, ap
             outcome["lane"] = {"index": lane + 1, "character": lane_names[lane] or raw[index]["character"]}
             if raw[index].get("member"):
                 outcome["lane"]["member"] = (second[1] if second else raw[index]["member"])
+            if raw[index].get("member2"):
+                outcome["lane"]["member2"] = raw[index]["member2"]
             results[index] = outcome
     threads = [threading.Thread(target=run, args=(lane,), name=f"forge-lane-{lane + 1}") for lane in range(lanes)]
     for thread in threads:
@@ -348,7 +358,7 @@ def _groups(ready: list[tuple[int, dict]]) -> list[list[tuple[int, dict]]]:
         plan = prepared["plan"]
         # Not member_addons: a reload switches the member's add-on selection (#169). The staged set, not
         # which of them is the plan's addon (RaidLedger with RaidWishlist, or RaidWishlist with RaidLedger).
-        key = (plan["character"], plan.get("member"), tuple(sorted(str(a) for a in prepared["addons"])))
+        key = (plan["character"], *(plan.get(m) for m in MEMBERS), tuple(sorted(str(a) for a in prepared["addons"])))
         groups.setdefault(key, []).append((index, prepared))
     return list(groups.values())
 
@@ -373,6 +383,8 @@ def _prepare(cfg: Config, plan_path: Path, *, approve: bool, credentials, checko
                   "Deploy into the browser client's add-on folder", f"Enter the world as {plan['character']}"]
     if plan.get("member"):
         operations.append(f"Second player: {plan['member']} on a second browser page (member credentials)")
+    if plan.get("member2"):
+        operations.append(f"Third player: {plan['member2']} on a third browser page (member2 credentials)")
     if plan.get("fixtures"):
         operations.append("Run fixtures: " + ", ".join(plan["fixtures"]))
     if plan.get("steps"):
@@ -421,8 +433,14 @@ def _prepare(cfg: Config, plan_path: Path, *, approve: bool, credentials, checko
     if credentials is None:
         from .vault import _credentials
         credentials = lambda slot: _credentials(cfg.wow_dir, slot)  # noqa: E731
-    pages = {"main": "1", **({"member": "2"} if plan.get("member") else {})}
-    logins = {PAGES[slot]: credentials(slot) for slot in pages}
+    pages = {slot: page for slot, page in PAGES.items() if slot == "main" or plan.get(slot)}
+    logins = {}
+    for slot, page in pages.items():
+        try:
+            logins[page] = credentials(slot)
+        except RuntimeError as exc:   # FR-16.24: a missing account, before any client starts
+            return {"status": "infrastructure_error", "stage": "credentials", **preview,
+                    "error": f"No credentials for the {slot} slot: {exc}"}, None
     return None, {"plan": plan, "plan_path": plan_path, "addons": addons, "owners": owners, "preview": preview,
                   "timings": timings, "prepared": took(started), "pages": pages, "logins": logins}
 
@@ -469,11 +487,12 @@ def _live(cfg: Config, batch: list[dict], *, client_factory, time_limit: float |
                     mark("deploy")
                     for addon in (*prepared["addons"], BRIDGE_SRC):
                         stage_addon(addon, client.addons_dir)
-                    if plan.get("member_addons"):
-                        # The member's account loads only these (and the bridge): its AddOns.txt, as the client reads it.
-                        account = logins["2"][0].upper()
-                        off = [a.name for a in prepared["addons"] if a.name not in plan["member_addons"]]
+                    for member in MEMBERS:
+                        # Each member's account loads only its addons (and the bridge): its AddOns.txt, as the client reads it.
+                        chosen = plan.get(f"{member}_addons")
+                        off = [a.name for a in prepared["addons"] if a.name not in chosen] if chosen else []
                         if off:
+                            account = logins[PAGES[member]][0].upper()
                             target = client.wtf_dir / "Account" / account / "AddOns.txt"
                             target.parent.mkdir(parents=True, exist_ok=True)
                             target.write_text("".join(f"{name}: disabled\r\n" for name in off), encoding="utf-8",
@@ -481,7 +500,7 @@ def _live(cfg: Config, batch: list[dict], *, client_factory, time_limit: float |
                     mark("login")
                     for slot, page in pages.items():
                         client.wait_page(page)
-                        client.enter_world(plan["character"] if slot == "main" else plan["member"], page=page)
+                        client.enter_world(_character(plan, slot), page=page)
                 else:
                     # A fresh Lua state, bridge and add-on files without a new login (FR-16.19).
                     starts.append(len(watchdog.marks))
@@ -493,20 +512,19 @@ def _live(cfg: Config, batch: list[dict], *, client_factory, time_limit: float |
                     # The client's logs run on across ReloadUI: this plan's evidence starts here (FR-16.7).
                     since = {slot: client.log_marks(page=page) for slot, page in pages.items()}
                     names = [a.name for a in prepared["addons"]]
-                    wanted = list(plan.get("member_addons") or names)
+                    wanted = {m: [n for n in names if n in (plan.get(f"{m}_addons") or names)]
+                              for m in MEMBERS if m in pages}
                     try:
-                        if "member" in pages:   # this plan's member add-ons, loaded by the reload (#169)
-                            client.select_addons([*[n for n in names if n in wanted], BRIDGE_SRC.name],
-                                                 [n for n in names if n not in wanted], page=pages["member"])
+                        for member, chosen in wanted.items():   # loaded by the reload (#169)
+                            client.select_addons([*chosen, BRIDGE_SRC.name],
+                                                 [n for n in names if n not in chosen], page=pages[member])
                         for slot, page in pages.items():
-                            client.reload_ui(plan["character"] if slot == "main" else plan["member"], page=page,
-                                             forget=forget)
-                        if "member" in pages:
-                            loaded = client.loaded_addons(names, page=pages["member"])
-                            results[n]["member_loaded"] = [name for name in names if loaded[name]]
-                            if results[n]["member_loaded"] != [name for name in names if name in wanted]:
-                                raise BrowserError(f"After ReloadUI the member loads {results[n]['member_loaded']}, "
-                                                   f"the plan wants {[x for x in names if x in wanted]}")
+                            client.reload_ui(_character(plan, slot), page=page, forget=forget)
+                        for member, chosen in wanted.items():
+                            loaded = client.loaded_addons(names, page=pages[member])
+                            now = results[n][f"{member}_loaded"] = [name for name in names if loaded[name]]
+                            if now != chosen:
+                                raise BrowserError(f"After ReloadUI the {member} loads {now}, the plan wants {chosen}")
                     except BrowserError as exc:
                         results[n].update(stage="reload", error=str(exc))
                         try:   # what the page showed when the reload did not come back

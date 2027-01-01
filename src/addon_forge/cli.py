@@ -68,7 +68,7 @@ def make_parser():
     login.add_argument("mode", choices=["save"])
     login.add_argument("--account", help="Test-only realm account name")
     login.add_argument("--slot", choices=list(SLOTS), default="main",
-                       help="Credential slot: main test character, or the second player (member)")
+                       help="Credential slot: main test character, the second player (member) or the third (member2)")
     browser = sub.add_parser("browser", help="The browser backend: wotlk-client in a headless Chromium (FR-16)")
     browser.add_argument("action", choices=["setup"])
     browser.add_argument("--approve-local-setup", action="store_true", help="Clone, install and generate; without it only preview")
@@ -89,7 +89,7 @@ def make_parser():
     local.add_argument("--account-name", help="Local realm account name (password prompted securely)")
     local.add_argument("--character", help="create-player: the character name (the plans use it)")
     local.add_argument("--slot", choices=list(SLOTS), default="main",
-                       help="create-player: the plans' own character (main), the second player (member) "
+                       help="create-player: the plans' own character (main), the second player (member), the third (member2) "
                             "or a lane (lane2-lane40)")
     local.add_argument("--source-wow", type=Path, help="Original WoW client directory (read-only)")
     local.add_argument("--test-wow", type=Path, help="New isolated WoW test copy")

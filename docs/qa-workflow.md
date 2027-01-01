@@ -188,6 +188,12 @@ raid member would: the session writes that character's
 `AddOns.txt` before it logs in. The second client is a second page of the
 same browser session.
 
+`"member2": "Raidhelper"` adds a **third player** on a third page (for example
+master looter, raider and assistant). It needs a `member` too, its own account
+(`forge local-realm create-player --slot member2 --account-name FORGEMEMBER2
+--character Raidhelper`), and takes `"member2_addons"` and `"client":
+"member2"` in the same way. Such a plan never moves to another lane.
+
 Adding `"raid_lead"` (`"fixtures": ["master_loot", "raid_lead"]`) makes the
 bot raise the GUI character (and the member) to level 10, which a raid needs,
 and hand party leadership to the GUI character after setting master loot, so

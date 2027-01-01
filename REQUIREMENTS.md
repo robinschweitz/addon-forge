@@ -413,7 +413,7 @@ handling, sandbox limits, loopback-only binding, input validation) are in
 - **FR-5.6** A plan MAY name a second test character (`member`). Its steps and
   checks then take `"client": "member"`, `peer_*` steps MUST stay on the main
   client, and `member_addons` MAY limit the member's addons to 1-4 of the
-  plan's addons.
+  plan's addons. A third character: `member2` (FR-16.24).
   *IMPLEMENTED: `test_agent_workflow.py::test_two_player_plans_are_validated`,
   `::test_member_addons_are_validated`*
 - **FR-5.7** An SDK-observer plan MUST allow only `player_in_world` checks with
@@ -1035,7 +1035,7 @@ handling, sandbox limits, loopback-only binding, input validation) are in
   `create-character`, `login-world` and `teleport`.
   *IMPLEMENTED: `test_agent_realm.py::test_unrecognized_scenarios_refused`,
   `::test_unapproved_realm_scenario_never_invokes_docker`*
-- **FR-10.7** `local-realm create-player --slot main|member` MUST create a test
+- **FR-10.7** `local-realm create-player --slot main|member|member2` MUST create a test
   account and character and save the credentials in that vault slot without
   showing the password; `create-member` is `--slot member` (since 2026-12-01
   the main player too, so a new user needs no game client for the setup,
@@ -1653,7 +1653,7 @@ harder (ARCHITECTURE.md DR-10).
   `wotlk-client` at the commit Forge pins, and MUST refuse a checkout at
   another commit or with local changes, naming both commits. Forge copies no
   code of it.
-  *PARTIAL (pinned: wotlk-client `663554a` since 2027-01-01, for `GetRealmName`, `LoggingCombat` and `LoggingChat`: run `ad7f7a3aa41a` of wow-addons' `RaidRecorder-acceptance.json` passed 7/7; before, `8f93c71` since 2026-12-08, for calendar raid lockouts: run `46aea64cb323` of `examples/forge-icc25-instance-scenario.json` passed 9/9 without the client's `SMSG_CALENDAR_RAID_LOCKOUT_ADDED is not handled` error; before, `3c9ab6b` since 2026-12-07, for player trading; live: session `1870879b8c96`, 2026-12-01, wotlk-client `4e603e9`, `examples/RaidLedger-window-acceptance.json` passed headless): `browser_client.check_checkout`; `tests/test_browser_backend.py::test_an_unpinned_or_changed_checkout_is_refused`. A refused checkout not seen live (decided 2026-12-01)*
+  *PARTIAL (pinned: wotlk-client `123e2b6` since 2027-01-01, for the third test page (FR-16.24), not run live yet; before, `663554a` since 2027-01-01, for `GetRealmName`, `LoggingCombat` and `LoggingChat`: run `ad7f7a3aa41a` of wow-addons' `RaidRecorder-acceptance.json` passed 7/7; before, `8f93c71` since 2026-12-08, for calendar raid lockouts: run `46aea64cb323` of `examples/forge-icc25-instance-scenario.json` passed 9/9 without the client's `SMSG_CALENDAR_RAID_LOCKOUT_ADDED is not handled` error; before, `3c9ab6b` since 2026-12-07, for player trading; live: session `1870879b8c96`, 2026-12-01, wotlk-client `4e603e9`, `examples/RaidLedger-window-acceptance.json` passed headless): `browser_client.check_checkout`; `tests/test_browser_backend.py::test_an_unpinned_or_changed_checkout_is_refused`. A refused checkout not seen live (decided 2026-12-01)*
 - **FR-16.2** The browser client MUST load third-party add-ons from a folder
   that Forge names, as the 12340 client does: the TOC fields of 3.3.5a
   (`Interface`, `Title`, `Notes`, `Author`, `Version`, `Dependencies` and
@@ -2019,6 +2019,27 @@ harder (ARCHITECTURE.md DR-10).
   `test_browser_batch.py::test_plans_with_the_same_login_share_one_client_and_reload_between_them`.
   A refused login is checked offline only. Issue #166, decided 2026-12-08 by
   the owner ("it should work to just log over the active session")*
+- **FR-16.24** A plan with a `member` MAY name a third test character
+  (`member2`), with its own fixed vault slot `member2`
+  (`local-realm create-player --slot member2`, FR-10.7), its own add-on
+  selection (`member2_addons`, 1-4 of the plan's addons) and
+  `"client": "member2"` on steps and checks; `{member2}` names it (FR-16.20).
+  The session MUST run it as a third browser page with its own SavedVariables
+  and judge its checks against its own bridge report (FR-6.9), and in a batch
+  the reload MUST select and check each member's own addons (FR-16.19). Steps
+  that act for the main client only stay there (FR-5.6). `member2` without
+  `member`, and `"client": "member2"` without `member2`, MUST be refused. Such
+  a plan always runs in lane 1, because lanes have no third account (FR-16.21).
+  A vault slot without credentials MUST end the session as
+  `infrastructure_error` that names the slot, before any client starts. Until
+  FR-10.27 the `master_loot` fixture with `member2` is refused (FR-16.6).
+  *PARTIAL (offline, 2027-01-01; no run with three pages yet, so whether three
+  pages fit on the owner's PC is UNKNOWN): `scenario_plan.MEMBERS`,
+  `browser_session` (`PAGES`, `_prepare`, `_live`), `vault.SLOTS`; wotlk-client
+  `123e2b6` (`?autologin=3`, `TEST_ACCOUNT_3`); `test_third_client.py` (17
+  tests). Issue #172, from the brainstorm of 2026-12-07 (owner: "top"): the
+  assistant's view in robinschweitz/wow-addons#23 could only be tested
+  offline*
 
 
 ### 17. Easy start (`forge`, `forge test`)
