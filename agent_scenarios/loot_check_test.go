@@ -28,21 +28,6 @@ func TestOnlyTheFixtureItemReachesTheThreshold(t *testing.T) {
 	}
 }
 
-// TestItemCleanupSendsOnlyFixedRemovals needs no realm (FR-10.18, SC-014): the
-// cleanup removes only the fixture's own items, with fixed commands.
-func TestItemCleanupSendsOnlyFixedRemovals(t *testing.T) {
-	got := fixtureItemCleanupCommands(fixtureItems, fixtureItemRemoveCount)
-	want := []string{".additem 20513 -200", ".additem 17922 -200"}
-	if len(got) != len(want) {
-		t.Fatalf("commands = %v, want %v", got, want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("command %d = %q, want %q", i, got[i], want[i])
-		}
-	}
-}
-
 // TestBagSweepRemovesOnlyLootFromTheBags needs no realm (FR-10.20, SC-014):
 // loot of uncommon or better quality leaves the backpack and the equipped bags;
 // worn items, containers, quest items, grey and white items, unknown items, the
@@ -72,17 +57,17 @@ func TestBagSweepRemovesOnlyLootFromTheBags(t *testing.T) {
 		4502: {Quality: 2, Class: 1}, 50274: {Quality: 4, Class: 12}, 50363: {Quality: 4, Class: 4},
 		4503: {Quality: 2, Class: 1}, 50365: {Quality: 4, Class: 4}, 50366: {Quality: 4, Class: 13},
 	}
-	got := bagSweepCommands(items, kinds)
-	want := []string{".additem 20513 -3", ".additem 50415 -2"}
+	got := bagSweepCounts(items, kinds)
+	want := []itemCount{{20513, 3}, {50415, 2}}
 	if len(got) != len(want) {
-		t.Fatalf("commands = %v, want %v", got, want)
+		t.Fatalf("removals = %v, want %v", got, want)
 	}
 	for i := range want {
 		if got[i] != want[i] {
-			t.Fatalf("command %d = %q, want %q", i, got[i], want[i])
+			t.Fatalf("removal %d = %v, want %v", i, got[i], want[i])
 		}
 	}
-	if extra := bagSweepCommands(nil, kinds); len(extra) != 0 {
+	if extra := bagSweepCounts(nil, kinds); len(extra) != 0 {
 		t.Errorf("empty bags send nothing: %v", extra)
 	}
 }

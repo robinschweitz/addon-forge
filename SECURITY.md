@@ -275,9 +275,10 @@ realm images once they are pinned (NFR-1.12). Preamble: none.
   item link is built by the bot, never taken from the plan.
   The fixture's item cleanup (FR-10.18) sends only `.additem <id> -<count>`
   for its own fixed item IDs, never an ID from a plan. The bag sweep
-  (FR-10.20) sends the same command only for item IDs and counts it read
-  from the plan character's own backpack and equipped bags in the realm
-  database, never for a worn item, the bank or the keyring.
+  (FR-10.20) sends the same command only for item IDs it read from the plan
+  character's own backpack and equipped bags in the realm database, never for
+  more copies than it read there, and never for a worn item, the bank or the
+  keyring.
   The `boss_loot` actions (`boss_kill`, `boss_spawn`, `boss_remove`,
   `chest_spawn`, FR-10.19) take a name from a fixed list; the bot maps it to
   its own creature and chest IDs and spawns only those, never an ID or a GM
