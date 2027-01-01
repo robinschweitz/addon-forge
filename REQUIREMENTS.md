@@ -802,9 +802,13 @@ handling, sandbox limits, loopback-only binding, input validation) are in
   15/15): `agent_scenarios/loot_roll_test.go`
   (`removeFixtureItems`);
   `agent_scenarios/item_cleanup_check_test.go::TestItemCleanupSendsOnlyFixedRemovals`.
-  The checked removal is tested offline only, against the server's rules and
-  texts at the pin `ac4be30f` (`removeCopies`;
-  `agent_scenarios/item_cleanup_check_test.go`); its live run is pending. Until
+  The checked removal (`removeCopies`;
+  `agent_scenarios/item_cleanup_check_test.go`) ran live on 2027-01-01,
+  wotlk-client `663554a`: `RaidLedger-trade-bot-opens-acceptance.json` passed
+  8/8 as lane 2's Laneaa (run `405ba5d17301`, the fixture log shows
+  `.additem 20513 -1` and `-79`, "80 removed, 0 left") and as Test (run
+  `ba15fa8069f9`); a refused count and a missing answer are tested offline
+  only. Until
   2027-01-01 the fixture sent a fixed `-200` and logged success unseen: lane
   2's Laneaa (an ordinary player) kept 79 Abyssal Crests, and
   `RaidLedger-trade-bot-opens-acceptance.json` failed there (run
@@ -836,7 +840,8 @@ handling, sandbox limits, loopback-only binding, input validation) are in
   of 0x2`, the previous plan's boss loot): `agent_scenarios/loot_roll_test.go`
   (`bagSweepCounts`, `readBags`, `sweepBags`);
   `agent_scenarios/loot_check_test.go::TestBagSweepRemovesOnlyLootFromTheBags`;
-  the checked answers are tested offline only
+  the checked answers are tested offline only (the live runs of 2027-01-01
+  found no earlier loot to sweep)
   (`agent_scenarios/item_cleanup_check_test.go`).
   A read-only dry run against the owner's realm on 2026-12-02 found 21
   inventory rows for Test and would remove 12 item IDs (14 items, Icecrown
