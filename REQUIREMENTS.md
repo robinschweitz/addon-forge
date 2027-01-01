@@ -787,12 +787,28 @@ handling, sandbox limits, loopback-only binding, input validation) are in
   from the plan's characters, once right after the party forms and again
   when it ends, so their bags never fill up from test runs. It removes only
   these item IDs, with the server's own `.additem <item> -<count>` on the
-  selected character, and touches nothing else the characters own.
+  selected character, and touches nothing else the characters own. The server
+  refuses to take more copies than an ordinary player's bags hold and then
+  removes nothing, so the fixture MUST read the server's answer to every
+  command: it removes one copy, then the number the answer says is left, and
+  halves a refused number, until the server answers that none is left. The
+  count comes from these live answers, never from the realm database, which may
+  be stale (FR-16.23). The fixture log MUST say how many copies were removed
+  and MUST NOT report success when copies are left, the server does not
+  answer, or the answer names another character. A failed cleanup is logged
+  and does not fail the fixture.
   *IMPLEMENTED (live: browser session run `0480c30b93f3`, 2026-12-01, the fixture
   log shows both removals and `RaidLedger-boe-popup-acceptance.json` passed
   15/15): `agent_scenarios/loot_roll_test.go`
   (`removeFixtureItems`);
-  `agent_scenarios/loot_check_test.go::TestItemCleanupSendsOnlyFixedRemovals`.
+  `agent_scenarios/item_cleanup_check_test.go::TestItemCleanupSendsOnlyFixedRemovals`.
+  The checked removal is tested offline only, against the server's rules and
+  texts at the pin `ac4be30f` (`removeCopies`;
+  `agent_scenarios/item_cleanup_check_test.go`); its live run is pending. Until
+  2027-01-01 the fixture sent a fixed `-200` and logged success unseen: lane
+  2's Laneaa (an ordinary player) kept 79 Abyssal Crests, and
+  `RaidLedger-trade-bot-opens-acceptance.json` failed there (run
+  `132d813a136c`).
   Decided 2026-12-01 after `RaidLedger-boe-popup-acceptance.json`
   failed in the browser with "Inventar des Spielers ist voll" (run
   `469df67414fe`): the test character's bags had filled up from the day's
@@ -808,14 +824,20 @@ handling, sandbox limits, loopback-only binding, input validation) are in
   characters and world databases (as the server saved them at the last
   logout) and removes each item ID with the server's own
   `.additem <item> -<count>` on the selected character, the count being the
-  copies found in the bags. It runs before every loot plan, so boss loot can
+  copies found in the bags. It reads the server's answers like FR-10.18: a
+  refused count (the saved bags were stale) is halved until the server accepts
+  it or answers that none is left. It never removes more copies than it found
+  in the saved bags, and its log names the copies removed and any the server
+  still reports. It runs before every loot plan, so boss loot can
   never fill the bags.
   *IMPLEMENTED (live: before the boss_loot sessions `64e410aa63fd`,
   `37a65e8d1459` and `94e4ac512b37` on 2026-12-02, all of which passed; the
   fixture log of the last shows `bag sweep: removed 3 item IDs from the bags
   of 0x2`, the previous plan's boss loot): `agent_scenarios/loot_roll_test.go`
-  (`bagSweepCommands`, `readBags`, `sweepBags`);
-  `agent_scenarios/loot_check_test.go::TestBagSweepRemovesOnlyLootFromTheBags`.
+  (`bagSweepCounts`, `readBags`, `sweepBags`);
+  `agent_scenarios/loot_check_test.go::TestBagSweepRemovesOnlyLootFromTheBags`;
+  the checked answers are tested offline only
+  (`agent_scenarios/item_cleanup_check_test.go`).
   A read-only dry run against the owner's realm on 2026-12-02 found 21
   inventory rows for Test and would remove 12 item IDs (14 items, Icecrown
   loot and one Essence of Fire), nothing worn, no bag, nothing in the bank.

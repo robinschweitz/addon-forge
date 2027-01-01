@@ -107,11 +107,11 @@ func TestLootRollFixture(t *testing.T) {
 	// FR-10.18: the items this fixture hands out are removed from the plan's
 	// characters now (earlier runs' items) and again when it ends, so their bags
 	// never fill up ("Inventar des Spielers ist voll", run 469df67414fe).
-	characters := []uint64{master}
+	characters := []fixtureCharacter{{Name: target, GUID: master}}
 	if member := os.Getenv("FORGE_MEMBER_CHARACTER"); member != "" {
 		for _, each := range group.Members {
 			if each.Name == member {
-				characters = append(characters, each.GUID)
+				characters = append(characters, fixtureCharacter{Name: each.Name, GUID: each.GUID})
 			}
 		}
 	}
@@ -580,36 +580,144 @@ func corpseNames(t *testing.T, entry any, locale string) []string {
 // Abyssal Crest and The Rake's Lionfur Armor (FR-10.18).
 var fixtureItems = []uint32{e2eharness.ItemGroupLootFixture, boeLootItem}
 
-// fixtureItemRemoveCount is more than a character's bags can hold of one item.
-const fixtureItemRemoveCount = 200
-
-// fixtureItemCleanupCommands are the only GM commands the item cleanup sends:
-// ".additem <id> -<count>" removes up to count copies from the selected
-// character (AzerothCore's HandleAddItemCommand destroys a negative count).
-func fixtureItemCleanupCommands(items []uint32, count int) []string {
-	commands := make([]string, 0, len(items))
-	for _, id := range items {
-		commands = append(commands, fmt.Sprintf(".additem %d -%d", id, count))
-	}
-	return commands
+// fixtureCharacter is one of the plan's characters, from the bot's own party.
+type fixtureCharacter struct {
+	Name string
+	GUID uint64
 }
 
-// removeFixtureItems selects each character by GUID and removes the fixture
-// items from it; a failure is logged, never fatal (it is cleanup).
-func removeFixtureItems(t *testing.T, bot *e2eharness.ScenarioBot, characters []uint64) {
+// askRealm sends one removal and returns the server's answer about that item.
+type askRealm func(command string, item uint32) (string, error)
+
+// The answers of AzerothCore's HandleAddItemCommand to a negative count (acore_string 496,
+// 35480, 30081 and 30082 in English, the harness's client locale).
+var (
+	removedCopies = regexp.MustCompile(`^Removed itemID = \d+, amount = (\d+) from .*(?:Remaining: (\d+)|No items remaining\.)$`)
+	noCopies      = regexp.MustCompile(`does not have itemID = \d+, thus cannot be removed\.$`)
+	tooManyCopies = regexp.MustCompile(`does not have that many of itemID = \d+, thus none were removed\.$`)
+)
+
+// maxRemovals bounds the commands for one item; a clean-up needs three, with copies in the bank
+// some more.
+const maxRemovals = 64
+
+// removeCopies removes an item from the selected character with ".additem <id> -<count>" and
+// trusts only the server's answers (FR-10.18). The server refuses to take more copies than an
+// ordinary player's bags hold, so a refused count is halved, and the next count is what the
+// last answer says is left. It starts with start copies and removes at most limit (0: all).
+// left is what the server still reports, 0 when the bags hold none.
+func removeCopies(ask askRealm, name string, item uint32, start, limit int) (removed, left int, err error) {
+	want := start
+	for range maxRemovals {
+		command := fmt.Sprintf(".additem %d -%d", item, want)
+		answer, err := ask(command, item)
+		if err != nil {
+			return removed, left, err
+		}
+		// With nobody selected the server takes the bot itself.
+		if !strings.Contains(answer, "|Hplayer:"+name+"|h") {
+			return removed, left, fmt.Errorf("%q was answered for another character: %q", command, answer)
+		}
+		if noCopies.MatchString(answer) {
+			return removed, 0, nil
+		}
+		if tooManyCopies.MatchString(answer) && want > 1 {
+			want /= 2
+			continue
+		}
+		m := removedCopies.FindStringSubmatch(answer)
+		if m == nil {
+			return removed, left, fmt.Errorf("unexpected answer to %q: %q", command, answer)
+		}
+		amount, _ := strconv.Atoi(m[1])
+		left, _ = strconv.Atoi(m[2]) // no number: none left
+		removed += amount
+		if left == 0 || (limit > 0 && removed >= limit) {
+			return removed, left, nil
+		}
+		if amount == 0 {
+			return removed, left, fmt.Errorf("%q removed nothing: %q", command, answer)
+		}
+		want = left
+		if limit > 0 {
+			want = min(want, limit-removed)
+		}
+	}
+	return removed, left, fmt.Errorf("item %d is not gone after %d commands", item, maxRemovals)
+}
+
+// realmAnswers sends a removal and waits for the system message that names its item.
+func realmAnswers(w *client.WorldClient) askRealm {
+	return func(command string, item uint32) (string, error) {
+		answers := make(chan string, 16)
+		cancel := w.AddPacketHook(func(opcode uint16, data []byte) {
+			if opcode != client.SmsgMessageChat {
+				return
+			}
+			if text, ok := systemMessage(data); ok && removalItem(text) == item {
+				select {
+				case answers <- text:
+				default:
+				}
+			}
+		})
+		defer cancel()
+		if err := w.SendGMCommand(command); err != nil {
+			return "", err
+		}
+		select {
+		case text := <-answers:
+			return text, nil
+		case <-time.After(3 * time.Second):
+			return "", fmt.Errorf("the server did not answer %q", command)
+		}
+	}
+}
+
+var removalItemID = regexp.MustCompile(`itemID = (\d+)\b`)
+
+// removalItem is the item ID a removal's answer names, or 0.
+func removalItem(text string) uint32 {
+	m := removalItemID.FindStringSubmatch(text)
+	if m == nil {
+		return 0
+	}
+	id, _ := strconv.ParseUint(m[1], 10, 32)
+	return uint32(id)
+}
+
+// systemMessage is the text of a CHAT_MSG_SYSTEM packet: type (1), language (4),
+// sender (8), flags (4), receiver (8), length (4), text with its NUL, tag (1).
+func systemMessage(data []byte) (string, bool) {
+	const header = 29
+	if len(data) < header || data[0] != 0 {
+		return "", false
+	}
+	size := binary.LittleEndian.Uint32(data[25:header])
+	if size == 0 || uint64(size) > uint64(len(data)-header) {
+		return "", false
+	}
+	return strings.TrimRight(string(data[header:header+int(size)]), "\x00"), true
+}
+
+// removeFixtureItems removes the fixture items from each character (FR-10.18);
+// what is left or unknown is logged, never fatal (it is cleanup).
+func removeFixtureItems(t *testing.T, bot *e2eharness.ScenarioBot, characters []fixtureCharacter) {
 	t.Helper()
-	for _, guid := range characters {
-		if err := bot.World.SetTarget(guid); err != nil {
-			t.Logf("item cleanup: could not select 0x%X: %v", guid, err)
+	for _, character := range characters {
+		if err := bot.World.SetTarget(character.GUID); err != nil {
+			t.Logf("item cleanup: could not select %s: %v", character.Name, err)
 			continue
 		}
 		time.Sleep(300 * time.Millisecond)
-		for _, command := range fixtureItemCleanupCommands(fixtureItems, fixtureItemRemoveCount) {
-			if err := bot.World.SendGMCommand(command); err != nil {
-				t.Logf("item cleanup: %s for 0x%X: %v", command, guid, err)
+		for _, item := range fixtureItems {
+			removed, left, err := removeCopies(realmAnswers(bot.World), character.Name, item, 1, 0)
+			if err != nil {
+				t.Logf("item cleanup: FAILED, copies of item %d may be left on %s (%d removed): %v", item, character.Name, removed, err)
+				break // the 25 s the fixture has to end are not for waiting
 			}
+			t.Logf("item cleanup: item %d on %s: %d removed, %d left", item, character.Name, removed, left)
 		}
-		t.Logf("item cleanup: fixture items %v removed from 0x%X", fixtureItems, guid)
 	}
 	_ = bot.World.SetTarget(0)
 }
@@ -632,17 +740,23 @@ type itemKind struct {
 	Class   int
 }
 
+// itemCount is how many copies of one item the bag sweep found.
+type itemCount struct {
+	Entry uint32
+	Count int
+}
+
 const (
 	itemClassContainer = 1
 	itemClassQuest     = 12
 	bagSweepQuality    = 2 // uncommon and better: what master loot hands out
 )
 
-// bagSweepCommands (FR-10.20, SC-014) removes earlier runs' loot from the
+// bagSweepCounts (FR-10.20, SC-014) finds earlier runs' loot in the
 // backpack and the equipped bags: uncommon or better, no container, no quest
 // item, nothing the character wears (the server may take the worn copy), and
-// never the bank or the keyring. One ".additem <id> -<count>" per item ID.
-func bagSweepCommands(items []bagItem, kinds map[uint32]itemKind) []string {
+// never the bank or the keyring. One count per item ID, in the order of the IDs.
+func bagSweepCounts(items []bagItem, kinds map[uint32]itemKind) []itemCount {
 	worn, bags := map[uint32]bool{}, map[uint64]bool{}
 	for _, it := range items {
 		if it.Bag == 0 && it.Slot >= 0 && it.Slot <= 18 {
@@ -667,11 +781,11 @@ func bagSweepCommands(items []bagItem, kinds map[uint32]itemKind) []string {
 		entries = append(entries, entry)
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i] < entries[j] })
-	commands := make([]string, 0, len(entries))
+	found := make([]itemCount, 0, len(entries))
 	for _, entry := range entries {
-		commands = append(commands, fmt.Sprintf(".additem %d -%d", entry, counts[entry]))
+		found = append(found, itemCount{Entry: entry, Count: counts[entry]})
 	}
-	return commands
+	return found
 }
 
 // readBags reads a character's saved inventory and the kinds of its items with
@@ -717,32 +831,36 @@ func readBags(character uint64) ([]bagItem, map[uint32]itemKind, error) {
 	return items, kinds, nil
 }
 
-// sweepBags selects each character and removes earlier runs' loot from its
-// bags; a failure is logged, never fatal (it is cleanup).
-func sweepBags(t *testing.T, bot *e2eharness.ScenarioBot, characters []uint64) {
+// sweepBags removes earlier runs' loot from each character's bags (FR-10.20);
+// what is left or unknown is logged, never fatal (it is cleanup).
+func sweepBags(t *testing.T, bot *e2eharness.ScenarioBot, characters []fixtureCharacter) {
 	t.Helper()
-	for _, guid := range characters {
-		items, kinds, err := readBags(guid)
+	for _, character := range characters {
+		items, kinds, err := readBags(character.GUID)
 		if err != nil {
-			t.Logf("bag sweep: could not read the bags of 0x%X: %v", guid, err)
+			t.Logf("bag sweep: could not read the bags of %s: %v", character.Name, err)
 			continue
 		}
-		commands := bagSweepCommands(items, kinds)
-		if len(commands) == 0 {
-			t.Logf("bag sweep: no earlier loot in the bags of 0x%X", guid)
+		found := bagSweepCounts(items, kinds)
+		if len(found) == 0 {
+			t.Logf("bag sweep: no earlier loot in the bags of %s", character.Name)
 			continue
 		}
-		if err := bot.World.SetTarget(guid); err != nil {
-			t.Logf("bag sweep: could not select 0x%X: %v", guid, err)
+		if err := bot.World.SetTarget(character.GUID); err != nil {
+			t.Logf("bag sweep: could not select %s: %v", character.Name, err)
 			continue
 		}
 		time.Sleep(300 * time.Millisecond)
-		for _, command := range commands {
-			if err := bot.World.SendGMCommand(command); err != nil {
-				t.Logf("bag sweep: %s for 0x%X: %v", command, guid, err)
+		for _, each := range found {
+			removed, left, err := removeCopies(realmAnswers(bot.World), character.Name, each.Entry, each.Count, each.Count)
+			if err != nil {
+				t.Logf("bag sweep: FAILED, copies of item %d may be left on %s (%d of %d removed): %v",
+					each.Entry, character.Name, removed, each.Count, err)
+				break
 			}
+			t.Logf("bag sweep: item %d on %s: %d of %d saved copies removed, %d left (bank included)",
+				each.Entry, character.Name, removed, each.Count, left)
 		}
-		t.Logf("bag sweep: removed %d item IDs from the bags of 0x%X: %v", len(commands), guid, commands)
 	}
 	_ = bot.World.SetTarget(0)
 }
