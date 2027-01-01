@@ -243,7 +243,7 @@ class FixturePeer:
     """
 
     ACTIONS = {"roll", "open_trade", "accept_trade", "start_trade", "say", "boss_kill", "boss_spawn", "boss_remove", "chest_spawn",
-               "quest_add", "forge_boss", "instance_boss_kill"}
+               "quest_add", "forge_boss", "instance_boss_kill", "next_corpse"}
 
     def __init__(self, folder: Path, proc, name: str, *, clock=time.monotonic, sleep=time.sleep, client=None):
         if not CHARACTER.fullmatch(name or ""):
@@ -598,14 +598,66 @@ class FixtureClient:
     member2_pid: int | None = None          # the third player's client (FR-10.27)
 
 
+GROUP_SIZE_CODE = "return math.max(GetNumPartyMembers(), GetNumRaidMembers())"
+
+
+class PartyLost(RuntimeError):
+    """The kept party is no longer the one the fixture formed; form it again (FR-10.28)."""
+
+
+class KeptLoot:
+    """The master_loot party of a batch, kept while consecutive plans ask for the same one (FR-10.28)."""
+
+    def __init__(self) -> None:
+        self._open = self._key = self._again = None
+
+    @staticmethod
+    def key(plan: dict) -> tuple | None:
+        """Equal keys may share a party; None when the plan's fixture always starts anew."""
+        names = set(plan.get("fixtures", []))
+        if "master_loot" not in names or names - {"master_loot", "raid_lead", "raid_group", "boe_loot"}:
+            return None
+        return (plan["character"], plan.get("member"), plan.get("member2"), *sorted(names))
+
+    def enter(self, cfg, plan: dict, *, rounds: int, output: Path, **options) -> dict:
+        """This plan's fixture: the kept party with a new corpse, or a newly formed party."""
+        key = self.key(plan)
+        if self._again is not None and key is not None and key == self._key:
+            try:
+                return {**self._again(output), "kept_party": True}
+            except PartyLost:
+                self.close()
+            except BaseException:
+                self.close()
+                raise
+        self.close()
+        context = master_loot_fixture(cfg, output=output, **options, **({"rounds": rounds} if rounds > 1 else {}))
+        fixture = dict(context.__enter__())
+        self._open, self._key, self._again = context, key, fixture.pop("again", None)
+        return {**fixture, "kept_party": False}
+
+    def close(self) -> None:
+        context, self._open, self._key, self._again = self._open, None, None, None
+        if context is not None:
+            context.__exit__(None, None, None)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_) -> None:
+        self.close()
+
+
 @contextmanager
 def master_loot_fixture(cfg, *, character: str, output: Path, member: str | None = None,
                         member2: str | None = None, lead: bool = False,
                         boe: bool = False, boss: bool = False, fight: bool = False, instance: bool = False,
                         raid: bool = False, client: FixtureClient,
-                        lane: int = 1):
+                        lane: int = 1, rounds: int = 1):
     """Hold a real master-loot window open on the graphical client for the duration.
 
+    With `rounds` > 1 the yielded "again" gives each further plan of the batch its own corpse
+    in the same party, or raises PartyLost (FR-10.28).
     `client` is the backend's FixtureClient (the browser session builds it).
     """
     if not CHARACTER.fullmatch(character):
@@ -651,13 +703,14 @@ def master_loot_fixture(cfg, *, character: str, output: Path, member: str | None
                     "FORGE_LOOT_BOSS": "1" if boss else "",
                     "FORGE_BOSS_FIGHT": "1" if fight else "",
                     "FORGE_ICC25": "1" if instance else "",
+                    "FORGE_LOOT_ROUNDS": str(int(rounds)),
                     "FORGE_LANE": str(int(lane)),   # FR-16.21: the lane's own fixture spot
                     "FORGE_CLIENT_LOCALE": locale if isinstance(locale, str) and locale.isalpha() else "enUS"})
         with (output / "loot-fixture.log").open("wb+") as log:
             from .go_runner import command, remove
             argv, child, container, cwd = command(
                 ["test", "-tags=e2e", "-run", "^TestLootRollFixture$", "-count=1", "-v",
-                 "-timeout", "600s" if boss or fight or instance else "420s", "-p", "1", "-parallel", "1"], env,
+                 "-timeout", "600s" if boss or fight or instance else f"{420 + 600 * (rounds - 1)}s", "-p", "1", "-parallel", "1"], env,
                 module=Path(__file__).resolve().parents[2] / "agent_scenarios", folder=folder,
                 runner=getattr(cfg, "fixtures", "docker"))
             proc = subprocess.Popen(argv, cwd=cwd, env=child, stdout=log, stderr=subprocess.STDOUT)
@@ -693,11 +746,32 @@ def master_loot_fixture(cfg, *, character: str, output: Path, member: str | None
                     log.seek(0)
                     tail = log.read()[-4000:].decode("utf-8", "replace")
                     raise RuntimeError(str(exc) + "\nFixture log:\n" + tail) from exc
+                peer = FixturePeer(folder, proc, invited.get("bot"), client=client)
+
+                def again(output: Path) -> dict:
+                    size = _poll_lua(GROUP_SIZE_CODE, pid, lambda n: isinstance(n, (int, float)) and n >= 1,
+                                     timeout=5, rpc=rpc)
+                    if not isinstance(size, (int, float)) or size < 1:
+                        raise PartyLost("the client is in no group after the reload")
+                    state = peer.answer(peer.send("next_corpse"), timeout=80)
+                    if state["result"] in ("party_lost", "fixture_exited"):
+                        raise PartyLost(state["result"])
+                    if state["result"] != "ok":
+                        raise RuntimeError(f"The kept party got no new corpse: {state['result']}")
+                    output.mkdir(parents=True, exist_ok=True)
+                    try:
+                        corpse, items = _open_corpse(
+                            _corpse_names(state, "Forge BoE Boss" if boe else "Forge Loot Boss"), pid, rpc=rpc,
+                            interact=client.interact)
+                    finally:
+                        image = client.screenshot(output / "loot-open.png", "main")
+                    return {**fixture_plan(boe=boe, raid=raid), "item": state.get("item"), "corpse_name": corpse,
+                            "loot_items": items, "screenshot": str(image), "peer": peer}
                 yield {**fixture_plan(boe=boe, boss=boss, fight=fight, instance=instance, raid=raid),
                        **({"server_scripts_written": scripts} if boss or fight else {}),
                        "item": state.get("item"), "corpse_name": corpse,
                        "loot_items": items, "screenshot": str(image), "invite_screenshot": str(invite_image),
-                       "peer": FixturePeer(folder, proc, invited.get("bot"), client=client)}
+                       "peer": peer, **({"again": again} if rounds > 1 else {})}
             finally:
                 try:
                     _stop(proc, release)

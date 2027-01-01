@@ -195,6 +195,11 @@ master looter, raider and assistant). It needs a `member` too, its own account
 "member2"` in the same way. Such a plan never moves to another lane.
 The `master_loot` fixture brings the third player into the group as well.
 
+In a batch, consecutive `master_loot` plans with the same characters and
+fixtures keep the group and only get a new corpse each (`kept_party` in the
+result). After a plan that did not pass, or when a plan changed the group, the
+fixture forms it again.
+
 Adding `"raid_lead"` (`"fixtures": ["master_loot", "raid_lead"]`) makes the
 bot raise the GUI character (and the member) to level 10, which a raid needs,
 and hand party leadership to the GUI character after setting master loot, so
