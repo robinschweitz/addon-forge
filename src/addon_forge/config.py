@@ -19,6 +19,8 @@ class Config:
     browser_world_port: int = 8085
     browser_lanes: tuple = ()   # FR-16.21: ((vault slot, character), ...) for lanes 2, 3, ...
     browser_lane_members: tuple = ()   # #170: per lane (vault slot, member character), or None
+    browser_light: bool = False    # FR-16.25: `agent session --light`
+    browser_measure: bool = False  # FR-16.26: `agent session --measure`
     fixtures: str = "docker"    # FR-10.21: Go fixtures in the pinned golang container, or "host"
 
 

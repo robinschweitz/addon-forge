@@ -32,7 +32,7 @@ from . import node_runtime
 
 # The wotlk-client commit Forge drives (FR-16.1). Changing it is an explicit
 # change, like the WoWControlSDK pin.
-PINNED_COMMIT = "123e2b6df3e62a0b30f5028c1a6a1f112d08ef0e"
+PINNED_COMMIT = "b831aaf05ea2542f55c8face67c23b8af77e317d"
 # The automation commands Forge sends (SC-027); `lua` carries only fixed templates.
 COMMANDS = frozenset({"state", "lua", "click", "wait", "errors", "events", "packets", "screenshot", "key", "camera",
                       "click-unit", "hover-unit", "walk-to"})
@@ -132,6 +132,7 @@ class BrowserClient:
     node: str = field(default_factory=node_runtime.node_command)   # FR-17.9: Forge's own Node when installed
     popen: object = subprocess.Popen
     started: list[_Started] = field(default_factory=list)
+    light: bool = False         # FR-16.25: the pages draw four times a second
 
     @property
     def addons_dir(self) -> Path:
@@ -185,7 +186,7 @@ class BrowserClient:
                                              "--disable-features=NetworkServiceSandbox", "--disable-extensions",
                                              # The page's console goes to chromium-<page>.log (evidence).
                                              "--enable-logging=stderr", "--v=0",
-                                             "--ignore-gpu-blocklist", f"{self.origin}/?locale={self.locale}&{query}"], None, None)
+                                             "--ignore-gpu-blocklist", f"{self.origin}/?locale={self.locale}&{query}{'&draw=light' if self.light else ''}"], None, None)
 
     def _wait_http(self, url: str, timeout: float) -> None:
         until = time.monotonic() + timeout

@@ -1,5 +1,6 @@
 """Addon Forge CLI: create, check, spec and accept WoW 3.3.5a addons."""
 import argparse
+from dataclasses import replace
 import json
 from pathlib import Path
 import shutil
@@ -110,6 +111,10 @@ def make_parser():
     session.add_argument("--approve-fixtures", action="store_true")
     session.add_argument("--lanes", type=int, default=1,
                          help="Run on up to N browser clients at once; lanes 2+ come from [browser] lanes (FR-16.21)")
+    session.add_argument("--light", action="store_true",
+                         help="The browser clients draw four times a second, and before every click and screenshot (FR-16.25)")
+    session.add_argument("--measure", action="store_true",
+                         help="Record the browser clients' CPU time and memory in each result (FR-16.26)")
     session.add_argument("--against", metavar="REF",
                          help="Counter-check: run the plan again on its addons as committed at REF (FR-6.17)")
     affected_cmd = agent_sub.add_parser("affected", help="List the plans a change affects (FR-16.18); starts nothing")
@@ -252,8 +257,8 @@ def main(argv=None) -> int:
             from .agent_realm import run_realm_smoke
             if args.action == "session":
                 if args.against is not None:
-                    if len(args.plan) != 1 or args.lanes != 1:
-                        print("forge: --against counter-checks one plan, without --lanes", file=sys.stderr)
+                    if len(args.plan) != 1 or args.lanes != 1 or args.light or args.measure:
+                        print("forge: --against counter-checks one plan, without --lanes, --light or --measure", file=sys.stderr)
                         return 1
                     from .counter_check import counter_check
                     result = counter_check(load_config(args.config), args.plan[0], args.against,
@@ -266,9 +271,10 @@ def main(argv=None) -> int:
                     if lines:   # FR-6.15
                         print("\n" + "\n".join(lines), file=sys.stderr)
                     return 0 if result.get("counter_check") == "failed_as_expected" or result["status"] == "plan_only" else 1
+                cfg = replace(load_config(args.config), browser_light=args.light, browser_measure=args.measure)
                 if len(args.plan) == 1 and args.lanes == 1:
                     from .agent_session import run_session
-                    result = run_session(load_config(args.config), args.plan[0],
+                    result = run_session(cfg, args.plan[0],
                                          approve=args.approve_fixtures)
                     print(json.dumps(result, indent=2))
                     if result.get("summary"):   # FR-6.15: on standard error, so standard output stays JSON
@@ -276,9 +282,9 @@ def main(argv=None) -> int:
                     return 0 if result["status"] in ("plan_only", "passed") else 1
                 from .browser_session import run_browser_batch, run_browser_lanes
                 if args.lanes == 1:
-                    results = run_browser_batch(load_config(args.config), args.plan, approve=args.approve_fixtures)
+                    results = run_browser_batch(cfg, args.plan, approve=args.approve_fixtures)
                 else:
-                    results = run_browser_lanes(load_config(args.config), args.plan, lanes=args.lanes,
+                    results = run_browser_lanes(cfg, args.plan, lanes=args.lanes,
                                                 approve=args.approve_fixtures)
                 summary = [{"plan": str(path), "status": r.get("status"), "run_id": r.get("run_id"),
                             "lane": (r.get("lane") or {}).get("index"),

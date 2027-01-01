@@ -1685,7 +1685,7 @@ harder (ARCHITECTURE.md DR-10).
   `wotlk-client` at the commit Forge pins, and MUST refuse a checkout at
   another commit or with local changes, naming both commits. Forge copies no
   code of it.
-  *PARTIAL (pinned: wotlk-client `123e2b6` since 2027-01-01, for the third test page (FR-16.24), not run live yet; before, `663554a` since 2027-01-01, for `GetRealmName`, `LoggingCombat` and `LoggingChat`: run `ad7f7a3aa41a` of wow-addons' `RaidRecorder-acceptance.json` passed 7/7; before, `8f93c71` since 2026-12-08, for calendar raid lockouts: run `46aea64cb323` of `examples/forge-icc25-instance-scenario.json` passed 9/9 without the client's `SMSG_CALENDAR_RAID_LOCKOUT_ADDED is not handled` error; before, `3c9ab6b` since 2026-12-07, for player trading; live: session `1870879b8c96`, 2026-12-01, wotlk-client `4e603e9`, `examples/RaidLedger-window-acceptance.json` passed headless): `browser_client.check_checkout`; `tests/test_browser_backend.py::test_an_unpinned_or_changed_checkout_is_refused`. A refused checkout not seen live (decided 2026-12-01)*
+  *PARTIAL (pinned: wotlk-client `b831aaf` since 2027-01-01, for the third test page (FR-16.24) and light drawing (FR-16.25), not run live yet; before, `663554a` since 2027-01-01, for `GetRealmName`, `LoggingCombat` and `LoggingChat`: run `ad7f7a3aa41a` of wow-addons' `RaidRecorder-acceptance.json` passed 7/7; before, `8f93c71` since 2026-12-08, for calendar raid lockouts: run `46aea64cb323` of `examples/forge-icc25-instance-scenario.json` passed 9/9 without the client's `SMSG_CALENDAR_RAID_LOCKOUT_ADDED is not handled` error; before, `3c9ab6b` since 2026-12-07, for player trading; live: session `1870879b8c96`, 2026-12-01, wotlk-client `4e603e9`, `examples/RaidLedger-window-acceptance.json` passed headless): `browser_client.check_checkout`; `tests/test_browser_backend.py::test_an_unpinned_or_changed_checkout_is_refused`. A refused checkout not seen live (decided 2026-12-01)*
 - **FR-16.2** The browser client MUST load third-party add-ons from a folder
   that Forge names, as the 12340 client does: the TOC fields of 3.3.5a
   (`Interface`, `Title`, `Notes`, `Author`, `Version`, `Dependencies` and
@@ -2071,6 +2071,29 @@ harder (ARCHITECTURE.md DR-10).
   tests). Issue #172, from the brainstorm of 2026-12-07 (owner: "top"): the
   assistant's view in robinschweitz/wow-addons#23 could only be tested
   offline*
+- **FR-16.25** `forge agent session --light` MUST start the browser clients
+  with light drawing: a page draws four times a second instead of every frame,
+  and always before a command that reads or clicks the picture (`click`,
+  `hover`, `click-unit`, `hover-unit`, `screenshot`), so clicks and evidence
+  see the current state. The world, the packets, timers and the interface's
+  Lua MUST keep running every frame. Each result names it (`drawing`). Without
+  the option, and in `forge release`, `forge test --live` and over MCP,
+  clients draw every frame.
+  *PARTIAL (offline, 2027-01-01; not run live, so what it saves is UNKNOWN):
+  wotlk-client `b831aaf` (`src/browser/DrawPace.ts`, `tests/draw-pace.test.ts`),
+  `browser_client.BrowserClient.light`; `test_light_clients.py`. Part of
+  issue #200. Drawing is not switched off entirely, because it also finds the
+  frames under the pointer and loads the land around the character*
+- **FR-16.26** `forge agent session --measure` MUST record in each result what
+  the session's own processes (gateway, web server, Chromium and what they
+  started) cost since the client start: their number, CPU seconds and the sum
+  of their peak memory (an upper bound). It reads the process list once per
+  plan, only on Windows, and MUST NOT change an outcome; a failed measurement
+  is recorded as such. The realm's and the graphics card's load are not
+  measured.
+  *PARTIAL (offline, 2027-01-01; no live session measured yet): `resources.py`;
+  `test_light_clients.py`. Part of issue #200: the bottleneck of more than two
+  lanes is unknown*
 
 
 ### 17. Easy start (`forge`, `forge test`)
