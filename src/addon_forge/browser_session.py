@@ -19,7 +19,7 @@ from pathlib import Path
 
 from .browser_client import NOT_IMPLEMENTED, BrowserClient, BrowserError, check_checkout, stage_addon
 from .config import Config
-from .loot_scenario import SHARD_KILLS
+from .loot_scenario import SHARD_KILLS, KeptLoot
 from .run_report import progress, summary, write_page
 from .scenario_plan import MEMBERS, evaluate, load_plan, slash_commands, watch_paths
 from .validate import check_addon, is_valid
@@ -476,7 +476,8 @@ def _live(cfg: Config, batch: list[dict], *, client_factory, time_limit: float |
         watchdog.mark(stage)
         say(stage)
     try:
-        with watchdog, client:
+        with watchdog, client, KeptLoot() as loot:
+            keys = [KeptLoot.key(p["plan"]) for p in batch]
             for n, prepared in enumerate(batch):
                 current, plan = n, prepared["plan"]
                 since: dict = {}     # the first plan sees its client's logs from the login on
@@ -530,8 +531,15 @@ def _live(cfg: Config, batch: list[dict], *, client_factory, time_limit: float |
                         except (BrowserError, OSError):
                             pass
                         raise
+                # FR-10.28: this plan and the ones right after it that want the same party.
+                rounds = 1
+                while keys[n] is not None and n + rounds < len(batch) and keys[n + rounds] == keys[n]:
+                    rounds += 1
                 results[n].update(_run(client, cfg, plan, prepared["owners"], run_ids[n], evidence[n], pages,
-                                       BRIDGE_VERSION, mark=mark, lane=lane, since=since, say=say))
+                                       BRIDGE_VERSION, mark=mark, lane=lane, since=since, say=say,
+                                       loot=loot, rounds=rounds))
+                if rounds == 1 or results[n].get("status") != "passed":
+                    loot.close()   # before the next reload; an unfinished plan never hands its party on
                 say(results[n].get("status", "?"))
             # FR-16.23: no Logout() and its 20 s timer. Leaving the `with client` closes the processes,
             # which drops the realm connections; the next session logs in over the old one.
@@ -574,7 +582,8 @@ def _live(cfg: Config, batch: list[dict], *, client_factory, time_limit: float |
 
 def _run(client: BrowserClient, cfg: Config, plan: dict, owners: tuple[str, ...], run_id: str,
          evidence_dir: Path, pages: dict[str, str], bridge_version: int, mark=lambda stage: None,
-         lane: int = 1, since: dict | None = None, say=lambda line: None) -> dict:
+         lane: int = 1, since: dict | None = None, say=lambda line: None,
+         *, loot: KeptLoot, rounds: int = 1) -> dict:
     pids = {slot: int(page) for slot, page in pages.items()}
     # This run's fixture log and fixture and step screenshots (lanes run at once, FR-16.21).
     own = evidence_dir / run_id
@@ -588,7 +597,7 @@ def _run(client: BrowserClient, cfg: Config, plan: dict, owners: tuple[str, ...]
         peer = None
         if "master_loot" in plan.get("fixtures", []):
             mark("fixture")
-            from .loot_scenario import FixtureClient, master_loot_fixture
+            from .loot_scenario import FixtureClient
             fixture_client = FixtureClient(
                 rpc=rpc, pid=pids["main"], member_pid=pids.get("member"), member2_pid=pids.get("member2"),
                 screenshot=lambda path, role="main": client.screenshot(path, page=pages[role]),
@@ -597,13 +606,13 @@ def _run(client: BrowserClient, cfg: Config, plan: dict, owners: tuple[str, ...]
                 select_unit=lambda entry: client.select_unit(entry, page=pages["main"]),
                 walk_to_unit=lambda entry: client.walk_to_unit(entry, page=pages["main"]))
             try:
-                fixture = stack.enter_context(master_loot_fixture(
-                    cfg, character=plan["character"], output=own, member=plan.get("member"),
+                fixture = loot.enter(
+                    cfg, plan, rounds=rounds, character=plan["character"], output=own, member=plan.get("member"),
                     member2=plan.get("member2"), lane=lane,
                     lead="raid_lead" in plan["fixtures"], boe="boe_loot" in plan["fixtures"],
                     boss="boss_loot" in plan["fixtures"], fight="boss_fight" in plan["fixtures"],
                     instance="icc25_instance" in plan["fixtures"], raid="raid_group" in plan["fixtures"],
-                    client=fixture_client))
+                    client=fixture_client)
             except RuntimeError as exc:
                 return {"status": "infrastructure_error", "stage": "fixture", "error": f"master_loot fixture failed: {exc}",
                         **_evidence(client, evidence_dir, run_id, pages, since)}

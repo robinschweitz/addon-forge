@@ -184,7 +184,7 @@ func TestLootRollFixture(t *testing.T) {
 		if err := writeStateAtomic(ready, map[string]any{"status": "master_loot_ready", "item": 0, "corpse": 0, "names": []string{}}); err != nil {
 			t.Fatalf("could not publish loot readiness: %v", err)
 		}
-		serveCommands(t, bot, release, revive, boss, fight, icc, master)
+		serveCommands(t, bot, release, revive, boss, fight, icc, master, nil)
 		return
 	}
 	// FR-10.22: a boss, not trash, so addons that track only boss loot see it.
@@ -193,6 +193,54 @@ func TestLootRollFixture(t *testing.T) {
 		creature, item = boeBossEntry, boeLootItem
 	}
 	ensureLootBoss(t, bot, creature)
+	names := corpseNames(t, creature, os.Getenv("FORGE_CLIENT_LOCALE"))
+	corpse := freshCorpse(t, bot, creature, item)
+	// The creature spawns next to the level-10 test characters and can kill
+	// one before .damage lands (RaidWishlist run 905688594b78, 2026-10-20).
+	revive()
+	if err := writeStateAtomic(ready, map[string]any{"status": "master_loot_ready", "item": item, "corpse": corpse, "names": names}); err != nil {
+		t.Fatalf("could not publish loot readiness: %v", err)
+	}
+	// FR-10.28: the next plan of the batch keeps this party, if nothing about it changed, and
+	// gets clean bags and its own corpse.
+	formed, round := groupSignature(bot.GroupState()), 1
+	again := func() (string, map[string]any) {
+		if now := groupSignature(bot.GroupState()); now != formed {
+			t.Logf("party changed since it formed: %s, was %s", now, formed)
+			return "party_lost", nil
+		}
+		round++
+		t.Logf("plan %d of this party", round)
+		removeLiveCorpse(t, bot, corpse)
+		revive()
+		for _, each := range characters { // next to the new corpse again, wherever the last plan left them
+			bot.GM(t, ".summon "+each.Name)
+		}
+		sweepBags(t, bot, characters)
+		removeFixtureItems(t, bot, characters)
+		corpse = freshCorpse(t, bot, creature, item)
+		revive()
+		return "ok", map[string]any{"item": item, "corpse": corpse, "names": names}
+	}
+	serveCommands(t, bot, release, revive, false, nil, false, master, again)
+}
+
+// groupSignature is everything about a party a plan may change; two equal ones are the same party.
+func groupSignature(g client.GroupState) string {
+	if !g.InGroup {
+		return "no group"
+	}
+	members := make([]string, 0, len(g.Members))
+	for _, m := range g.Members {
+		members = append(members, fmt.Sprintf("0x%X online=%d group=%d flags=%d", m.GUID, m.Online, m.SubGroup, m.Flags))
+	}
+	sort.Strings(members)
+	return fmt.Sprintf("type=%d leader=0x%X loot=%d master=0x%X threshold=%d %v",
+		g.GroupType, g.LeaderGUID, g.LootMethod, g.LootMaster, g.LootThresh, members)
+}
+
+// freshCorpse kills the fixture's creature until its corpse holds only the fixture's item.
+func freshCorpse(t *testing.T, bot *e2eharness.ScenarioBot, creature, item uint32) uint64 {
 	// FR-10.15: the plan's roll must land on the fixture item, so a corpse with
 	// another uncommon or better drop (Crimson Templar also drops Essence of
 	// Fire and cloth tokens) is removed and a new creature killed.
@@ -206,7 +254,7 @@ func TestLootRollFixture(t *testing.T) {
 		extra := corpseExtras(t, bot, corpse, item)
 		if len(extra) == 0 {
 			t.Logf("corpse 0x%X holds only item %d at or above the master-loot threshold (kill %d)", corpse, item, attempt)
-			break
+			return corpse
 		}
 		t.Logf("corpse 0x%X also holds %v at or above the master-loot threshold (kill %d)", corpse, extra, attempt)
 		if attempt == maxFixtureKills {
@@ -214,26 +262,20 @@ func TestLootRollFixture(t *testing.T) {
 		}
 		removeLiveCorpse(t, bot, corpse)
 	}
-	// The creature spawns next to the level-10 test characters and can kill
-	// one before .damage lands (RaidWishlist run 905688594b78, 2026-10-20).
-	revive()
-	names := corpseNames(t, creature, os.Getenv("FORGE_CLIENT_LOCALE"))
-	if err := writeStateAtomic(ready, map[string]any{"status": "master_loot_ready", "item": item, "corpse": corpse, "names": names}); err != nil {
-		t.Fatalf("could not publish loot readiness: %v", err)
-	}
-	serveCommands(t, bot, release, revive, false, nil, false, master)
 }
 
 // serveCommands runs the plan's bot actions while the plan runs: steps (rolls,
 // waits, peer and boss actions) arrive as numbered command files, and each is
 // answered with its result (and what the client needs) until the release.
-func serveCommands(t *testing.T, bot *e2eharness.ScenarioBot, release string, revive func(), boss bool, fight *bossFight, icc bool, master uint64) {
+func serveCommands(t *testing.T, bot *e2eharness.ScenarioBot, release string, revive func(), boss bool, fight *bossFight, icc bool, master uint64, again func() (string, map[string]any)) {
 	commands := os.Getenv("FORGE_LOOT_COMMANDS")
 	// Boss steps spawn and kill (FR-10.19): the session's own limit (FR-16.14) ends it first.
-	deadline := time.Now().Add(240 * time.Second)
-	if boss || fight != nil || icc {
-		deadline = time.Now().Add(560 * time.Second)
+	limit := 240 * time.Second
+	// A kept party also waits through the reload before the next plan (FR-10.28).
+	if boss || fight != nil || icc || os.Getenv("FORGE_LOOT_ROUNDS") > "1" {
+		limit = 560 * time.Second
 	}
+	deadline := time.Now().Add(limit)
 	state := &bossState{living: map[uint32]uint64{}, target: os.Getenv("FORGE_TARGET_CHARACTER")}
 	next := 1
 	for time.Now().Before(deadline) {
@@ -246,7 +288,14 @@ func serveCommands(t *testing.T, bot *e2eharness.ScenarioBot, release string, re
 				armed := filepath.Join(commands, fmt.Sprintf("cmd-%03d.armed", next))
 				answer := map[string]any{}
 				var result string
-				if icc && isInstanceAction(data) {
+				if again != nil && isNextCorpse(data) {
+					var extra map[string]any
+					result, extra = again()
+					for key, value := range extra {
+						answer[key] = value
+					}
+					deadline = time.Now().Add(limit)
+				} else if icc && isInstanceAction(data) {
 					var extra map[string]any
 					result, extra = runInstanceCommand(t, bot, data, os.Getenv("FORGE_TARGET_CHARACTER"), os.Getenv("FORGE_CLIENT_LOCALE"), revive)
 					for key, value := range extra {
@@ -362,6 +411,12 @@ const boeLootItem uint32 = 17922
 // msgRandomRoll is MSG_RANDOM_ROLL (AzerothCore Opcodes.h, 0x1FB): the client
 // sends uint32 min, uint32 max and the server broadcasts the result to the group.
 const msgRandomRoll = 0x1FB
+
+// isNextCorpse: the next plan of the batch asks for its own corpse (FR-10.28).
+func isNextCorpse(data []byte) bool {
+	var cmd peerCommand
+	return json.Unmarshal(data, &cmd) == nil && cmd.Action == "next_corpse"
+}
 
 type peerCommand struct {
 	Action string `json:"action"`

@@ -1335,6 +1335,26 @@ handling, sandbox limits, loopback-only binding, input validation) are in
   (`planMembers`), `loot_scenario.master_loot_fixture` (`member2`);
   `agent_scenarios/members_check_test.go::TestPlanMembersAreCheckedNamesInOrder`,
   `test_third_player_loot.py` (7 tests). Issue #173*
+- **FR-10.28** In a batch (FR-16.19), consecutive plans with the same
+  characters and the same fixtures, made only of `master_loot`, `raid_lead`,
+  `raid_group` and `boe_loot`, MUST keep the fixture's bot and group. Each
+  plan gets a new loot boss and its own corpse, and right before that the
+  characters are revived and summoned and their bags cleaned (FR-10.18,
+  FR-10.20). The group is kept only after a plan that passed, only when the
+  client is still in a group after the reload, and only when the bot sees it
+  exactly as it formed it (group type, leader, loot method, master looter,
+  threshold, and each member's subgroup, assistant flag and presence).
+  Otherwise the fixture leaves it and forms a new one; when that fails the
+  plan ends as `infrastructure_error`. The other fixtures (`boss_loot`,
+  `boss_fight`, `icc25_instance`) start anew for every plan. The result names
+  it as `kept_party`; the shared fixture log lies in the folder of the plan
+  that formed the group. A plan with a kept group therefore loads its addons
+  while already in the group.
+  *PARTIAL (offline, 2027-01-01; not run live yet, so the time saved is
+  UNKNOWN): `loot_scenario.KeptLoot`, `agent_scenarios/loot_roll_test.go`
+  (`groupSignature`, `freshCorpse`); `test_kept_party.py` (11 tests),
+  `agent_scenarios/kept_party_check_test.go::TestKeptPartyMustBeUnchanged`.
+  Issue #171*
 
 ### 11. Local realm and test client setup
 
