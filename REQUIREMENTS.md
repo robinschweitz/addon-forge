@@ -1331,7 +1331,10 @@ handling, sandbox limits, loopback-only binding, input validation) are in
   and earlier loot like the others' (FR-10.18, FR-10.20). With
   `icc25_instance` it stays in the open world like the `member` (FR-10.23).
   Names go into GM commands only after the fixture checked them (SC-014).
-  *PARTIAL (offline, 2027-01-01; not run live yet): `agent_scenarios/loot_roll_test.go`
+  *IMPLEMENTED (live 2027-01-01: run `47d160dc1b75` of FR-16.24, where all
+  three clients counted three others in the raid and the fixture log shows
+  the clean-up of all three; a third player who never joins is checked
+  offline only): `agent_scenarios/loot_roll_test.go`
   (`planMembers`), `loot_scenario.master_loot_fixture` (`member2`);
   `agent_scenarios/members_check_test.go::TestPlanMembersAreCheckedNamesInOrder`,
   `test_third_player_loot.py` (7 tests). Issue #173*
@@ -1350,8 +1353,13 @@ handling, sandbox limits, loopback-only binding, input validation) are in
   it as `kept_party`; the shared fixture log lies in the folder of the plan
   that formed the group. A plan with a kept group therefore loads its addons
   while already in the group.
-  *PARTIAL (offline, 2027-01-01; not run live yet, so the time saved is
-  UNKNOWN): `loot_scenario.KeptLoot`, `agent_scenarios/loot_roll_test.go`
+  *IMPLEMENTED (live 2027-01-01, wotlk-client `b831aaf`, wow-addons
+  `ccc19d4`: three RaidLedger plans in one batch passed twice, runs
+  `7bcb2bad40dd`, `1a2bab09bafb`, `06afefca8791` and `8d67d470bc9b`,
+  `3a4701b9bc31`, `6807e120d46f`; the group formed once per batch, each plan
+  got its own corpse after a clean-up, and the fixture took 2.3-2.9 s instead
+  of 7.6-7.8 s. Forming a lost group again is checked offline only, and so are
+  kept groups with members, `raid_lead` or `boe_loot`): `loot_scenario.KeptLoot`, `agent_scenarios/loot_roll_test.go`
   (`groupSignature`, `freshCorpse`); `test_kept_party.py` (11 tests),
   `agent_scenarios/kept_party_check_test.go::TestKeptPartyMustBeUnchanged`.
   Issue #171*
@@ -1685,7 +1693,7 @@ harder (ARCHITECTURE.md DR-10).
   `wotlk-client` at the commit Forge pins, and MUST refuse a checkout at
   another commit or with local changes, naming both commits. Forge copies no
   code of it.
-  *PARTIAL (pinned: wotlk-client `b831aaf` since 2027-01-01, for the third test page (FR-16.24) and light drawing (FR-16.25), not run live yet; before, `663554a` since 2027-01-01, for `GetRealmName`, `LoggingCombat` and `LoggingChat`: run `ad7f7a3aa41a` of wow-addons' `RaidRecorder-acceptance.json` passed 7/7; before, `8f93c71` since 2026-12-08, for calendar raid lockouts: run `46aea64cb323` of `examples/forge-icc25-instance-scenario.json` passed 9/9 without the client's `SMSG_CALENDAR_RAID_LOCKOUT_ADDED is not handled` error; before, `3c9ab6b` since 2026-12-07, for player trading; live: session `1870879b8c96`, 2026-12-01, wotlk-client `4e603e9`, `examples/RaidLedger-window-acceptance.json` passed headless): `browser_client.check_checkout`; `tests/test_browser_backend.py::test_an_unpinned_or_changed_checkout_is_refused`. A refused checkout not seen live (decided 2026-12-01)*
+  *PARTIAL (pinned: wotlk-client `b831aaf` since 2027-01-01, for the third test page (FR-16.24) and light drawing (FR-16.25): run `47d160dc1b75` passed 11/11; before, `663554a` since 2027-01-01, for `GetRealmName`, `LoggingCombat` and `LoggingChat`: run `ad7f7a3aa41a` of wow-addons' `RaidRecorder-acceptance.json` passed 7/7; before, `8f93c71` since 2026-12-08, for calendar raid lockouts: run `46aea64cb323` of `examples/forge-icc25-instance-scenario.json` passed 9/9 without the client's `SMSG_CALENDAR_RAID_LOCKOUT_ADDED is not handled` error; before, `3c9ab6b` since 2026-12-07, for player trading; live: session `1870879b8c96`, 2026-12-01, wotlk-client `4e603e9`, `examples/RaidLedger-window-acceptance.json` passed headless): `browser_client.check_checkout`; `tests/test_browser_backend.py::test_an_unpinned_or_changed_checkout_is_refused`. A refused checkout not seen live (decided 2026-12-01)*
 - **FR-16.2** The browser client MUST load third-party add-ons from a folder
   that Forge names, as the 12340 client does: the TOC fields of 3.3.5a
   (`Interface`, `Title`, `Notes`, `Author`, `Version`, `Dependencies` and
@@ -2064,8 +2072,11 @@ harder (ARCHITECTURE.md DR-10).
   a plan always runs in lane 1, because lanes have no third account (FR-16.21).
   A vault slot without credentials MUST end the session as
   `infrastructure_error` that names the slot, before any client starts.
-  *PARTIAL (offline, 2027-01-01; no run with three pages yet, so whether three
-  pages fit on the owner's PC is UNKNOWN): `scenario_plan.MEMBERS`,
+  *IMPLEMENTED (live 2027-01-01, wotlk-client `b831aaf`:
+  `examples/forge-three-players-scenario.json` passed 11/11, run
+  `47d160dc1b75`: Test, Raidmember and Raidhelper, each judged by its own
+  report; 53 s, 5.6 GB summed peak memory. `member2_addons` and the missing
+  account are checked offline only): `scenario_plan.MEMBERS`,
   `browser_session` (`PAGES`, `_prepare`, `_live`), `vault.SLOTS`; wotlk-client
   `123e2b6` (`?autologin=3`, `TEST_ACCOUNT_3`); `test_third_client.py` (17
   tests). Issue #172, from the brainstorm of 2026-12-07 (owner: "top"): the
@@ -2079,7 +2090,12 @@ harder (ARCHITECTURE.md DR-10).
   Lua MUST keep running every frame. Each result names it (`drawing`). Without
   the option, and in `forge release`, `forge test --live` and over MCP,
   clients draw every frame.
-  *PARTIAL (offline, 2027-01-01; not run live, so what it saves is UNKNOWN):
+  *PARTIAL (live 2027-01-01: the same three RaidLedger plans passed with full
+  drawing in 86.8 CPU seconds (last run `06afefca8791`) and with light drawing
+  in 59.0 (`6807e120d46f`), about a third less, with the same run time, about
+  the same memory and the same RaidLedger window in the screenshot compared; one batch
+  each, so the numbers are a first indication. A deliberately failing check,
+  clicks in the 3D world and more lanes are not compared yet):
   wotlk-client `b831aaf` (`src/browser/DrawPace.ts`, `tests/draw-pace.test.ts`),
   `browser_client.BrowserClient.light`; `test_light_clients.py`. Part of
   issue #200. Drawing is not switched off entirely, because it also finds the
@@ -2091,7 +2107,7 @@ harder (ARCHITECTURE.md DR-10).
   plan, only on Windows, and MUST NOT change an outcome; a failed measurement
   is recorded as such. The realm's and the graphics card's load are not
   measured.
-  *PARTIAL (offline, 2027-01-01; no live session measured yet): `resources.py`;
+  *IMPLEMENTED (live 2027-01-01: the runs of FR-16.24, FR-16.25 and FR-10.28): `resources.py`;
   `test_light_clients.py`. Part of issue #200: the bottleneck of more than two
   lanes is unknown*
 

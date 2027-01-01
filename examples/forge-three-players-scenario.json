@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "addon": "ForgeExample",
+  "character": "Test",
+  "member": "Raidmember",
+  "member2": "Raidhelper",
+  "peers": 0,
+  "fixtures": ["master_loot", "raid_group"],
+  "steps": [
+    {"type": "slash", "value": "/forgeexample", "client": "member2"},
+    {"type": "peer_say", "value": ["Hello raid"]},
+    {"type": "wait_until", "value": ["chat", "Hello raid", 10], "client": "member2"},
+    {"type": "screenshot", "value": "looter"},
+    {"type": "screenshot", "value": "raider", "client": "member"},
+    {"type": "screenshot", "value": "assistant", "client": "member2"},
+    {"type": "slash", "value": "/forgeexample", "client": "member2"}
+  ],
+  "checks": [
+    {"type": "player_in_world", "value": true},
+    {"type": "party_count_at_least", "value": 3},
+    {"type": "frame_visible", "value": "ForgeExampleFrame"},
+    {"type": "player_in_world", "value": true, "client": "member"},
+    {"type": "party_count_at_least", "value": 3, "client": "member"},
+    {"type": "chat_contains", "value": "Hello raid", "client": "member"},
+    {"type": "player_in_world", "value": true, "client": "member2"},
+    {"type": "party_count_at_least", "value": 3, "client": "member2"},
+    {"type": "chat_contains", "value": "Hello raid", "client": "member2"},
+    {"type": "no_lua_errors", "value": true, "client": "member2"},
+    {"type": "no_lua_errors", "value": true}
+  ]
+}
