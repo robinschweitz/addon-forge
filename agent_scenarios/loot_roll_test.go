@@ -17,12 +17,35 @@ import (
 	"github.com/azerothcore/AzerothGhost/e2e/e2eharness"
 )
 
+// planMembers are the plan's other players in the order they join the party (FR-5.6, FR-10.27):
+// checked names only, since they go into GM commands.
+func planMembers(target, member, member2 string) ([]string, error) {
+	var names []string
+	for _, name := range []string{member, member2} {
+		if name == "" {
+			continue
+		}
+		if !safeName.MatchString(name) || name == target || len(names) > 0 && names[0] == name {
+			return nil, fmt.Errorf("invalid member character %q", name)
+		}
+		names = append(names, name)
+	}
+	if member2 != "" && member == "" {
+		return nil, fmt.Errorf("member2 needs a member")
+	}
+	return names, nil
+}
+
 // TestLootRollFixture designates the graphical character as master looter and
 // leaves a real lootable corpse for the client to open.
 func TestLootRollFixture(t *testing.T) {
 	target, ready, release := os.Getenv("FORGE_TARGET_CHARACTER"), os.Getenv("FORGE_LOOT_READY"), os.Getenv("FORGE_LOOT_RELEASE")
 	if !safeName.MatchString(target) || ready == "" || release == "" {
 		t.Fatal("invalid loot fixture synchronization settings")
+	}
+	members, err := planMembers(target, os.Getenv("FORGE_MEMBER_CHARACTER"), os.Getenv("FORGE_MEMBER2_CHARACTER"))
+	if err != nil {
+		t.Fatal(err)
 	}
 	lane, _ := strconv.Atoi(os.Getenv("FORGE_LANE"))
 	bots := e2eharness.NewScenario(t, e2eharness.ScenarioOpts{Prefix: lanePrefix(lane), Race: e2eharness.RaceHuman, Class: e2eharness.ClassWarrior, Level: 20, Count: 1})
@@ -31,9 +54,15 @@ func TestLootRollFixture(t *testing.T) {
 	// leftover fixture creature, and the plan failed at "loot did not open").
 	// .revive leaves a living character as it is.
 	revive := func() {
-		bot.GM(t, ".revive "+target)
-		if member := os.Getenv("FORGE_MEMBER_CHARACTER"); member != "" && safeName.MatchString(member) {
-			bot.GM(t, ".revive "+member)
+		for _, name := range append([]string{target}, members...) {
+			bot.GM(t, ".revive "+name)
+		}
+	}
+	// Characters below level 10 cannot form a raid. The test characters' level is 80, as
+	// icc25_instance needs (owner decision 2026-12-08: more realistic).
+	raise := func(names ...string) {
+		for _, name := range names {
+			bot.GM(t, fmt.Sprintf(".character level %s %d", name, testLevel))
 		}
 	}
 	revive()
@@ -77,22 +106,19 @@ func TestLootRollFixture(t *testing.T) {
 	if group.MemberCount < 2 {
 		t.Fatal("graphical character did not join party")
 	}
-	// A two-player plan's second client: summoned next to the corpse-to-be (loot
-	// is only distributed to members in range) and invited into the party.
-	if member := os.Getenv("FORGE_MEMBER_CHARACTER"); member != "" {
-		if !safeName.MatchString(member) || member == target {
-			t.Fatal("invalid member character")
-		}
+	// The plan's second and third client (FR-10.27): summoned next to the corpse-to-be (loot
+	// is only distributed to members in range) and invited into the party, one after the other.
+	for i, member := range members {
 		bot.GM(t, ".summon "+member)
 		if err := bot.World.GroupInvite(member); err != nil {
 			t.Fatalf("member group invite: %v", err)
 		}
-		if err := writeStateAtomic(ready, map[string]any{"status": "member_invite_sent", "bot": bot.Name}); err != nil {
+		if err := writeStateAtomic(ready, map[string]any{"status": []string{"member_invite_sent", "member2_invite_sent"}[i], "bot": bot.Name}); err != nil {
 			t.Fatalf("could not publish member invite readiness: %v", err)
 		}
-		group = bot.WaitGroupList(t, true, 3, 45*time.Second)
-		if group.MemberCount < 3 {
-			t.Fatal("member character did not join party")
+		group = bot.WaitGroupList(t, true, 3+i, 45*time.Second)
+		if group.MemberCount < 3+i {
+			t.Fatalf("member character %s did not join party", member)
 		}
 	}
 	var master uint64
@@ -108,7 +134,7 @@ func TestLootRollFixture(t *testing.T) {
 	// characters now (earlier runs' items) and again when it ends, so their bags
 	// never fill up ("Inventar des Spielers ist voll", run 469df67414fe).
 	characters := []fixtureCharacter{{Name: target, GUID: master}}
-	if member := os.Getenv("FORGE_MEMBER_CHARACTER"); member != "" {
+	for _, member := range members {
 		for _, each := range group.Members {
 			if each.Name == member {
 				characters = append(characters, fixtureCharacter{Name: each.Name, GUID: each.GUID})
@@ -119,13 +145,9 @@ func TestLootRollFixture(t *testing.T) {
 	removeFixtureItems(t, bot, characters)
 	t.Cleanup(func() { removeFixtureItems(t, bot, characters) })
 	bot.SetLootMethod(t, client.LootMethodMasterLoot, master, e2eharness.LootThresholdUncommon)
-	// The raid_group fixture (FR-10.24): the party becomes a raid. Characters below
-	// level 10 cannot form one.
+	// The raid_group fixture (FR-10.24): the party becomes a raid.
 	if os.Getenv("FORGE_RAID_GROUP") == "1" {
-		bot.GM(t, fmt.Sprintf(".character level %s %d", target, testLevel))
-		if member := os.Getenv("FORGE_MEMBER_CHARACTER"); member != "" {
-			bot.GM(t, fmt.Sprintf(".character level %s %d", member, testLevel))
-		}
+		raise(append([]string{target}, members...)...)
 		if err := bot.World.SendPacketRaw(cmsgGroupRaidConvert, nil); err != nil {
 			t.Fatalf("convert to raid: %v", err)
 		}
@@ -134,12 +156,7 @@ func TestLootRollFixture(t *testing.T) {
 	// The raid_lead fixture: the graphical character leads the party, so it
 	// can invite, convert to a raid and sort groups like a real raid lead.
 	if os.Getenv("FORGE_LEAD_TO_TARGET") == "1" {
-		// Characters below level 10 cannot form a raid. The test characters' level is
-		// 80, as icc25_instance needs (owner decision 2026-12-08: more realistic).
-		bot.GM(t, fmt.Sprintf(".character level %s %d", target, testLevel))
-		if member := os.Getenv("FORGE_MEMBER_CHARACTER"); member != "" {
-			bot.GM(t, fmt.Sprintf(".character level %s %d", member, testLevel))
-		}
+		raise(append([]string{target}, members...)...)
 		if err := bot.World.GroupSetLeader(master); err != nil {
 			t.Fatalf("hand party leadership: %v", err)
 		}
@@ -159,11 +176,8 @@ func TestLootRollFixture(t *testing.T) {
 	// instance; the plan's instance_boss_kill step kills its boss there.
 	icc := os.Getenv("FORGE_ICC25") == "1"
 	if icc {
-		// A member stays in the open world, in the raid (FR-10.23, 2026-12-14); like raid_group,
-		// it is level 80 first, since a character below level 10 cannot be in a raid.
-		if member := os.Getenv("FORGE_MEMBER_CHARACTER"); member != "" {
-			bot.GM(t, fmt.Sprintf(".character level %s %d", member, testLevel))
-		}
+		// The members stay in the open world, in the raid (FR-10.23, 2026-12-14).
+		raise(members...)
 		enterIcc25(t, bot, target, master, revive)
 	}
 	if boss || fight != nil || icc {

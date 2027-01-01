@@ -193,6 +193,7 @@ master looter, raider and assistant). It needs a `member` too, its own account
 (`forge local-realm create-player --slot member2 --account-name FORGEMEMBER2
 --character Raidhelper`), and takes `"member2_addons"` and `"client":
 "member2"` in the same way. Such a plan never moves to another lane.
+The `master_loot` fixture brings the third player into the group as well.
 
 Adding `"raid_lead"` (`"fixtures": ["master_loot", "raid_lead"]`) makes the
 bot raise the GUI character (and the member) to level 10, which a raid needs,

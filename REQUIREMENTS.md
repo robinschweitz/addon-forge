@@ -1323,6 +1323,18 @@ handling, sandbox limits, loopback-only binding, input validation) are in
   `test_icc25_instance.py`, `icc25_check_test.go`,
   `test_browser_backend.py::test_walk_to_unit_sends_only_a_unit_entry`. A boss
   without a shard in ten kills is checked offline only. Decided 2026-12-12*
+- **FR-10.27** With `member2` (FR-16.24), `master_loot` and the fixtures built
+  on it MUST bring the third character to the bot and into the group under
+  master loot after the second one (each joins within 45 s, else the fixture
+  ends as `infrastructure_error` and the group is left), revive it and raise
+  its level with the others (FR-10.2, FR-10.24), and remove its fixture items
+  and earlier loot like the others' (FR-10.18, FR-10.20). With
+  `icc25_instance` it stays in the open world like the `member` (FR-10.23).
+  Names go into GM commands only after the fixture checked them (SC-014).
+  *PARTIAL (offline, 2027-01-01; not run live yet): `agent_scenarios/loot_roll_test.go`
+  (`planMembers`), `loot_scenario.master_loot_fixture` (`member2`);
+  `agent_scenarios/members_check_test.go::TestPlanMembersAreCheckedNamesInOrder`,
+  `test_third_player_loot.py` (7 tests). Issue #173*
 
 ### 11. Local realm and test client setup
 
@@ -2031,8 +2043,7 @@ harder (ARCHITECTURE.md DR-10).
   `member`, and `"client": "member2"` without `member2`, MUST be refused. Such
   a plan always runs in lane 1, because lanes have no third account (FR-16.21).
   A vault slot without credentials MUST end the session as
-  `infrastructure_error` that names the slot, before any client starts. Until
-  FR-10.27 the `master_loot` fixture with `member2` is refused (FR-16.6).
+  `infrastructure_error` that names the slot, before any client starts.
   *PARTIAL (offline, 2027-01-01; no run with three pages yet, so whether three
   pages fit on the owner's PC is UNKNOWN): `scenario_plan.MEMBERS`,
   `browser_session` (`PAGES`, `_prepare`, `_live`), `vault.SLOTS`; wotlk-client

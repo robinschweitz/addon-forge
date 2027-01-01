@@ -481,7 +481,7 @@ def _stop(proc, release: Path) -> None:
 
 PLAN = {"fixture": "master_loot", "changes": [
     "Creates one temporary AzerothGhost bot and a temporary party with the graphical test character",
-    "Revives the graphical test character (and the member character) first if they are dead, and again after the kill (the creature can hit them before it dies)",
+    "Revives the graphical test character (and the member characters) first if they are dead, and again after the kill (the creature can hit them before it dies)",
     "Spawns, kills and cleans up Forge Loot Boss (creature 9500002), Forge's own boss that drops only the "
     "fixture item (FR-10.22; written once from agent_scenarios/sql/forge_loot_bosses.sql, a new realm "
     "needs one worldserver restart)",
@@ -595,10 +595,12 @@ class FixtureClient:
     use_object: object = None               # (entry) -> None: a real right click on a game object
     select_unit: object = None              # (entry) -> None: a real left click on a unit, to target it
     walk_to_unit: object = None             # (entry) -> None: the character walks to a unit
+    member2_pid: int | None = None          # the third player's client (FR-10.27)
 
 
 @contextmanager
-def master_loot_fixture(cfg, *, character: str, output: Path, member: str | None = None, lead: bool = False,
+def master_loot_fixture(cfg, *, character: str, output: Path, member: str | None = None,
+                        member2: str | None = None, lead: bool = False,
                         boe: bool = False, boss: bool = False, fight: bool = False, instance: bool = False,
                         raid: bool = False, client: FixtureClient,
                         lane: int = 1):
@@ -614,7 +616,10 @@ def master_loot_fixture(cfg, *, character: str, output: Path, member: str | None
         raise RuntimeError("Set [realm] source_dir in forge.local.toml")
     if member and (not CHARACTER.fullmatch(member) or member == character):
         raise ValueError("Invalid member character")
-    rpc, pid, member_pid = client.rpc, client.pid, client.member_pid
+    if member2 and (not member or not CHARACTER.fullmatch(member2) or member2 in (character, member)):
+        raise ValueError("Invalid member2 character")
+    rpc, pid = client.rpc, client.pid
+    member_pids = {role: each for role, each in (("member", client.member_pid), ("member2", client.member2_pid)) if each}
     output.mkdir(parents=True, exist_ok=True)
     realm = cfg.realm_dir.resolve()
     password, port = _preflight(realm, runner=getattr(cfg, "fixtures", "docker"))
@@ -626,8 +631,8 @@ def master_loot_fixture(cfg, *, character: str, output: Path, member: str | None
     if boss or fight:   # boss_fight's boss is steered by forge_boss_fight.lua (FR-10.8)
         from .realm_scripts import install
         scripts = install(realm)
-    if member_pid:
-        rpc("lua.evaluate", {"code": LEAVE_PARTY_CODE}, expected_pid=member_pid)
+    for each in member_pids.values():
+        rpc("lua.evaluate", {"code": LEAVE_PARTY_CODE}, expected_pid=each)
     left = rpc("lua.evaluate", {"code": LEAVE_PARTY_CODE}, expected_pid=pid)
     if left.get("ok") is not True:
         raise RuntimeError("The client could not submit stale-party cleanup")
@@ -639,7 +644,7 @@ def master_loot_fixture(cfg, *, character: str, output: Path, member: str | None
         env = _fixture_env(password, port, character, folder)
         env.update({"FORGE_LOOT_READY": str(ready), "FORGE_LOOT_RELEASE": str(release),
                     "FORGE_LOOT_COMMANDS": str(folder),
-                    "FORGE_MEMBER_CHARACTER": member or "",
+                    "FORGE_MEMBER_CHARACTER": member or "", "FORGE_MEMBER2_CHARACTER": member2 or "",
                     "FORGE_LEAD_TO_TARGET": "1" if lead else "",
                     "FORGE_RAID_GROUP": "1" if raid else "",
                     "FORGE_LOOT_BOE": "1" if boe else "",
@@ -662,10 +667,10 @@ def master_loot_fixture(cfg, *, character: str, output: Path, member: str | None
                     # The bot repeats the invite while a cross-map summon loads (FR-10.17).
                     invite_image = _accept_invite(pid, rpc=rpc, screenshot=lambda: client.screenshot(
                         output / "loot-invite.png", "main"), timeout=45)
-                    if member_pid:
-                        _wait_for_status(ready, "member_invite_sent", proc, timeout=55)
-                        _accept_invite(member_pid, rpc=rpc, screenshot=lambda: client.screenshot(
-                            output / "loot-invite-member.png", "member"))
+                    for role, each in member_pids.items():
+                        _wait_for_status(ready, f"{role}_invite_sent", proc, timeout=55)
+                        _accept_invite(each, rpc=rpc, screenshot=lambda role=role: client.screenshot(
+                            output / f"loot-invite-{role}.png", role))
                     # icc25_instance: the bot and the character go into the instance first (FR-10.23).
                     state = _wait_for_status(ready, "master_loot_ready", proc, timeout=150 if instance else 80)
                     if raid:   # FR-10.24: the client must see the raid, or the plan tests a party
@@ -699,5 +704,5 @@ def master_loot_fixture(cfg, *, character: str, output: Path, member: str | None
                 finally:
                     remove(container)   # FR-10.21: the docker CLI ending does not stop the container
                 _leave_party(pid, rpc=rpc)
-                if member_pid:
-                    _leave_party(member_pid, rpc=rpc)
+                for each in member_pids.values():
+                    _leave_party(each, rpc=rpc)
