@@ -200,6 +200,11 @@ fixtures keep the group and only get a new corpse each (`kept_party` in the
 result). After a plan that did not pass, or when a plan changed the group, the
 fixture forms it again.
 
+To find out how many lanes a PC can take, `forge agent session --measure` adds
+the clients' CPU time and peak memory to each result, and `--light` lets the
+clients draw only four times a second (and before every click and
+screenshot). Both are experimental; leave them off for a normal run.
+
 Adding `"raid_lead"` (`"fixtures": ["master_loot", "raid_lead"]`) makes the
 bot raise the GUI character (and the member) to level 10, which a raid needs,
 and hand party leadership to the GUI character after setting master loot, so

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import threading
 import time
 from contextlib import ExitStack
@@ -17,6 +18,7 @@ import uuid
 from dataclasses import asdict
 from pathlib import Path
 
+from . import resources
 from .browser_client import NOT_IMPLEMENTED, BrowserClient, BrowserError, check_checkout, stage_addon
 from .config import Config
 from .loot_scenario import SHARD_KILLS, KeptLoot
@@ -457,9 +459,13 @@ def _live(cfg: Config, batch: list[dict], *, client_factory, time_limit: float |
     factory = client_factory or BrowserClient
     client = factory(client_dir=cfg.browser_client_dir, client_files=cfg.wow_dir, run_dir=run_dir,
                      realm=(cfg.browser_auth_port, cfg.browser_world_port), logins=logins,
-                     locale=cfg.browser_locale, chromium=cfg.browser_chromium)
+                     locale=cfg.browser_locale, chromium=cfg.browser_chromium,
+                     **({"light": True} if cfg.browser_light else {}))
     results = [{"status": "infrastructure_error", **p["preview"], "run_id": run_id, "evidence_dir": str(found)}
                for p, run_id, found in zip(batch, run_ids, evidence)]
+    if cfg.browser_light:
+        for result in results:
+            result["drawing"] = "light"
     if len(batch) > 1:
         for n, result in enumerate(results):
             result["batch"] = {"index": n + 1, "of": len(batch), "first_run_id": run_ids[0]}
@@ -538,6 +544,11 @@ def _live(cfg: Config, batch: list[dict], *, client_factory, time_limit: float |
                 results[n].update(_run(client, cfg, plan, prepared["owners"], run_ids[n], evidence[n], pages,
                                        BRIDGE_VERSION, mark=mark, lane=lane, since=since, say=say,
                                        loot=loot, rounds=rounds))
+                if cfg.browser_measure:   # FR-16.26: evidence only, while the processes still run
+                    try:
+                        results[n]["resources"] = resources.usage([s.process.pid for s in getattr(client, "started", [])])
+                    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                        results[n]["resources"] = {"error": str(exc)}
                 if rounds == 1 or results[n].get("status") != "passed":
                     loot.close()   # before the next reload; an unfinished plan never hands its party on
                 say(results[n].get("status", "?"))
