@@ -45,8 +45,6 @@ def unsupported(plan: dict) -> list[str]:
     found += [f"fixture {name}" for name in plan.get("fixtures", []) if name not in FIXTURES]
     if plan.get("peers") and "party" not in plan.get("fixtures", []):
         found.append(f"{plan['peers']} peer(s)")
-    if plan.get("member2") and "master_loot" in plan.get("fixtures", []):
-        found.append("member2 with the master_loot fixture")   # FR-10.27
     found += sorted({f"step {step['type']}" for step in plan.get("steps", []) if step["type"] not in STEPS})
     return found
 
@@ -592,7 +590,7 @@ def _run(client: BrowserClient, cfg: Config, plan: dict, owners: tuple[str, ...]
             mark("fixture")
             from .loot_scenario import FixtureClient, master_loot_fixture
             fixture_client = FixtureClient(
-                rpc=rpc, pid=pids["main"], member_pid=pids.get("member"),
+                rpc=rpc, pid=pids["main"], member_pid=pids.get("member"), member2_pid=pids.get("member2"),
                 screenshot=lambda path, role="main": client.screenshot(path, page=pages[role]),
                 interact=lambda: client.interact_target(page=pages["main"]),
                 use_object=lambda entry: client.use_object(entry, page=pages["main"]),
@@ -600,7 +598,8 @@ def _run(client: BrowserClient, cfg: Config, plan: dict, owners: tuple[str, ...]
                 walk_to_unit=lambda entry: client.walk_to_unit(entry, page=pages["main"]))
             try:
                 fixture = stack.enter_context(master_loot_fixture(
-                    cfg, character=plan["character"], output=own, member=plan.get("member"), lane=lane,
+                    cfg, character=plan["character"], output=own, member=plan.get("member"),
+                    member2=plan.get("member2"), lane=lane,
                     lead="raid_lead" in plan["fixtures"], boe="boe_loot" in plan["fixtures"],
                     boss="boss_loot" in plan["fixtures"], fight="boss_fight" in plan["fixtures"],
                     instance="icc25_instance" in plan["fixtures"], raid="raid_group" in plan["fixtures"],
